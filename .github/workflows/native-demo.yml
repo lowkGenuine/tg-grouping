@@ -9,19 +9,26 @@ on:
       - 'integration.patch'
       - 'demo/**'
   workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: 'Optional: run ID with an existing chat-grouping-app artifact'
+        required: false
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   simulator:
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/checkout@v4
+        if: ${{ inputs.build_run_id == '' }}
         with:
           repository: TelegramMessenger/Telegram-iOS
           ref: 526846c6f3554a951760faa1896064ea02d211fb
@@ -29,10 +36,12 @@ jobs:
           path: telegram-ios
           persist-credentials: false
       - name: Install native integration and offline test host
+        if: ${{ inputs.build_run_id == '' }}
         run: |
           python3 demo/install.py telegram-ios
           python3 demo/install_harness.py telegram-ios
       - name: Build native chat list
+        if: ${{ inputs.build_run_id == '' }}
         working-directory: telegram-ios
         run: |
           python3 build-system/Make/Make.py build \
@@ -40,6 +49,23 @@ jobs:
             --codesigningInformationPath build-system/fake-codesigning \
             --configuration debug_sim_arm64 --buildNumber "$GITHUB_RUN_NUMBER" \
             --target //Tests/ComposerHarness:ChatGroupingHarness
+      - name: Save compiled simulator app
+        if: ${{ inputs.build_run_id == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-grouping-app
+          path: telegram-ios/bazel-bin/Tests/ComposerHarness/ChatGroupingHarness.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Download compiled simulator app
+        if: ${{ inputs.build_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: chat-grouping-app
+          path: ${{ runner.temp }}/chat-grouping-app
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
       - uses: actions/checkout@v4
         with:
           repository: mishanaer/showtime
@@ -61,8 +87,14 @@ jobs:
           xcrun simctl boot "$simulator"
           xcrun simctl bootstatus "$simulator" -b
       - name: Record and render with Showtime
+        env:
+          PREVIOUS_BUILD_RUN_ID: ${{ inputs.build_run_id }}
         run: |
-          package=telegram-ios/bazel-bin/Tests/ComposerHarness/ChatGroupingHarness.ipa
+          if [[ -n "$PREVIOUS_BUILD_RUN_ID" ]]; then
+            package="$RUNNER_TEMP/chat-grouping-app/ChatGroupingHarness.ipa"
+          else
+            package=telegram-ios/bazel-bin/Tests/ComposerHarness/ChatGroupingHarness.ipa
+          fi
           stage="$(mktemp -d)"
           unzip -q "$package" -d "$stage"
           python3 demo/record.py --simulator "$DEMO_SIMULATOR" \
