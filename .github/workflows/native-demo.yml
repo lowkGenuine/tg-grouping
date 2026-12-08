@@ -1,0 +1,37 @@
+name: Native chat list and Showtime
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-demo.yml'
+      - 'Sources/**'
+      - 'integration.patch'
+      - 'demo/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Telegram-iOS
+          ref: 526846c6f3554a951760faa1896064ea02d211fb
+          submodules: recursive
+          path: telegram-ios
+      - name: Apply integration when present
+        run: |
+          if [[ -f demo/install.py ]]; then
+            python3 demo/install.py telegram-ios
+          fi
+      - name: Build native chat list
+        working-directory: telegram-ios
+        run: |
+          python3 build-system/Make/Make.py --overrideXcodeVersion build \
+            --configurationPath build-system/appstore-configuration.json \
+            --codesigningInformationPath build-system/fake-codesigning \
+            --configuration debug_sim_arm64 --buildNumber 1 \
+            --target //submodules/ChatListUI:ChatListUI
