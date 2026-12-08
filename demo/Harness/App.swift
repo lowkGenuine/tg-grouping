@@ -4,6 +4,7 @@ import Display
 import HarnessAppContext
 import Postbox
 import SwiftSignalKit
+import TabBarUI
 import TelegramCore
 import TelegramPresentationData
 
@@ -72,10 +73,13 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
             }
             let context = HarnessAccountContext(account: harness, settings: HarnessSettings())
             (context.sharedContext as? HarnessSharedAccountContext)?.demoWindow = displayWindow
-            let theme = context.sharedContext.currentPresentationData.with { $0.theme }
-            let navigation = NavigationController(mode: .single, theme: NavigationControllerTheme(presentationTheme: theme))
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            let navigation = NavigationController(mode: .automaticMasterDetail, theme: NavigationControllerTheme(presentationTheme: presentationData.theme))
             let chats = ChatListControllerImpl(context: context, location: .chatList(groupId: .root), controlsHistoryPreload: false, hideNetworkActivityStatus: true, enableDebugActions: false)
-            navigation.setViewControllers([chats], animated: false)
+            let tabs = TabBarControllerImpl(theme: presentationData.theme, strings: presentationData.strings)
+            tabs.navigationPresentation = .master
+            tabs.setControllers([chats], selectedIndex: 0)
+            navigation.setViewControllers([tabs], animated: false)
             displayWindow.viewController = navigation
             self.listenForDemoMessages(harness.account)
         })

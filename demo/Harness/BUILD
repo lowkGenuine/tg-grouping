@@ -11,6 +11,7 @@ swift_library(
         "//submodules/Display",
         "//submodules/Postbox",
         "//submodules/SSignalKit/SwiftSignalKit",
+        "//submodules/TabBarUI",
         "//submodules/TelegramCore",
         "//submodules/TelegramPresentationData",
     ],

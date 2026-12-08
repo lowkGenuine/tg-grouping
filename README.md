@@ -5,7 +5,7 @@ Keep related chats together in the main chat list. Select two chats under **Edit
 ## What it does
 
 - Name a new group or add the selected chats to an existing one.
-- Tap a group to expand or collapse its chats. The entries use the native chat row and sit 14 pt inside the group.
+- Tap a group to expand or collapse its chats. The entries use the native chat row and use the existing chat-row avatar-side inset inside the group.
 - While editing, tap a group to rename it, change its notification setting, or return its chats to the main list.
 - A new unread incoming message from an unmuted member can move a group up when the group has notifications enabled. A muted group keeps its sort position and updates its unread count.
 
@@ -22,7 +22,7 @@ python3 demo/install.py /path/to/Telegram-iOS
 | Group membership, ordering, and persistence | `Sources/ChatGrouping.swift` |
 | Native group row and name prompt | `Sources/ChatGroupingUI.swift` |
 | Chat list, selection controls, and English strings | `integration.patch` |
-| Offline simulator host | `demo/Harness/` |
+| Offline simulator host with the native Chats tab and Telegram tab bar | `demo/Harness/` |
 | Recording and encoding | `demo/record.py` |
 | UI development guidance | `AGENTS.md`, `agents/AGENTS.md` |
 

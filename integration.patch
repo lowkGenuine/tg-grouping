@@ -146,10 +146,11 @@
          self.displayHiddenPeerIcon = displayHiddenPeerIcon
 +        self.isChatGroupMember = isChatGroupMember
      }
-@@ -2755,3 +2758,3 @@
+@@ -2755,3 +2758,4 @@
              
 -            let leftInset: CGFloat = params.leftInset + avatarLeftInset
-+            let leftInset: CGFloat = params.leftInset + avatarLeftInset + (item.isChatGroupMember ? 14.0 : 0.0)
++            let groupMemberInset: CGFloat = item.isChatGroupMember ? avatarLeftEdgeInset : 0.0
++            let leftInset: CGFloat = params.leftInset + avatarLeftInset + groupMemberInset
              
 --- a/submodules/ChatListUI/Sources/Node/ChatListViewTransition.swift
 +++ b/submodules/ChatListUI/Sources/Node/ChatListViewTransition.swift
@@ -215,46 +216,6 @@
      case middle
 +    case groupChats
  }
---- a/submodules/ChatListUI/Sources/ChatListControllerNode.swift
-+++ b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
-@@ -1992,9 +1992,16 @@
-                     },
--                    centralItem: toolbarData.middleAction.flatMap { value in
--                        return GlassControlPanelComponent.Item(
--                            items: [GlassControlGroupComponent.Item(
--                                id: "right_" + value.title,
--                                content: .text(value.title),
--                                foregroundColor: value.customTitleColor,
--                                action: value.isEnabled ? { [weak self] in
-+                    centralItem: {
-+                        let actions: [(ToolbarActionOption, ToolbarAction?)] = [
-+                            (.middle, toolbarData.middleAction),
-+                            (.groupChats, toolbarData.groupChatsAction)
-+                        ]
-+                        let items: [GlassControlGroupComponent.Item] = actions.compactMap { option, action in
-+                            guard let action else {
-+                                return nil
-+                            }
-+                            return GlassControlGroupComponent.Item(
-+                                id: "middle_\(option)",
-+                                content: .text(action.title),
-+                                foregroundColor: action.customTitleColor,
-+                                action: action.isEnabled ? { [weak self] in
-                                     guard let self else {
-@@ -2002,8 +2009,8 @@
-                                     }
--                                    self.toolbarActionSelected?(.middle)
-+                                    self.toolbarActionSelected?(option)
-                                 } : nil
--                            )],
--                            background: .panel
--                        )
--                    },
-+                            )
-+                        }
-+                        return items.isEmpty ? nil : GlassControlPanelComponent.Item(items: items, background: .panel)
-+                    }(),
-                     rightItem: toolbarData.rightAction.flatMap { value in
 --- a/submodules/TabBarUI/Sources/TabBarContollerNode.swift
 +++ b/submodules/TabBarUI/Sources/TabBarContollerNode.swift
 @@ -422,9 +422,16 @@
@@ -384,11 +345,6 @@
 +            return
 +        }
          if case .left = action {
-@@ -6315,3 +6393,3 @@
-     override public func setToolbar(_ toolbar: Toolbar?, transition: ContainedViewLayoutTransition) {
--        if case .chatList(.root) = self.chatListDisplayNode.mainContainerNode.location {
-+        if case .chatList(.root) = self.chatListDisplayNode.mainContainerNode.location, self.parent is TabBarController {
-             super.setToolbar(toolbar, transition: transition)
 @@ -7218,3 +7296,9 @@
                      }
 -                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil)
@@ -408,8 +364,8 @@
          "//submodules/TelegramUI/Components/AlertComponent/AlertHeaderComponent",
 --- a/Telegram/Telegram-iOS/en.lproj/Localizable.strings
 +++ b/Telegram/Telegram-iOS/en.lproj/Localizable.strings
-@@ -17344 +17344,13 @@
- "VoiceOver.Passcode.Incorrect" = "Incorrect passcode. Please try again.";
+@@ -4488,2 +4488,14 @@
+ "ChatList.ArchivedChatsTitle" = "Archived Chats";
 +
 +"ChatGrouping.Group" = "Group";
 +"ChatGrouping.NewGroup" = "New Group";
@@ -422,3 +378,4 @@
 +"ChatGrouping.Unread" = "unread";
 +"ChatGrouping.Chat" = "chat";
 +"ChatGrouping.Chats" = "chats";
+ 
