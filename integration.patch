@@ -4,30 +4,31 @@
      case GroupId(EngineChatList.Group)
 +    case chatGroup(UUID)
      case ContactId(EnginePeer.Id)
-@@ -126,2 +127,3 @@
-         var displayAsTopicList: Bool
-+        var isChatGroupMember: Bool = false
+@@ -187,2 +188,4 @@
          
-@@ -194,3 +196,3 @@
++        var isChatGroupMember: Bool = false
++
+         /// The chat side list's "All Messages" row (`ChatListItemContent.PeerData.isSideListAllThreadsItem`).
+@@ -194,3 +197,3 @@
              }
 -            if lhs.isSideListAllThreadsItem != rhs.isSideListAllThreadsItem {
 +            if lhs.isChatGroupMember != rhs.isChatGroupMember || lhs.isSideListAllThreadsItem != rhs.isSideListAllThreadsItem {
                  return false
-@@ -429,2 +431,3 @@
+@@ -429,2 +432,3 @@
      case GroupReferenceEntry(GroupReferenceEntryData)
 +    case ChatGroupEntry(ChatGroupingEntry)
      case ContactEntry(ContactEntryData)
-@@ -444,2 +447,4 @@
+@@ -444,2 +448,4 @@
              return .index(.chatList(EngineChatList.Item.Index.ChatList(pinningIndex: nil, messageIndex: holeIndex)))
 +        case let .ChatGroupEntry(entry):
 +            return .index(entry.index)
          case let .GroupReferenceEntry(groupReferenceEntry):
-@@ -477,2 +482,4 @@
+@@ -477,2 +483,4 @@
              return .Hole(Int64(holeIndex.id.id))
 +        case let .ChatGroupEntry(entry):
 +            return .chatGroup(entry.group.id)
          case let .GroupReferenceEntry(groupReferenceEntry):
-@@ -519,2 +526,7 @@
+@@ -519,2 +527,7 @@
                  }
 +            case let .ChatGroupEntry(entry):
 +                if case let .ChatGroupEntry(other) = rhs {

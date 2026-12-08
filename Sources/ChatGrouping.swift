@@ -184,7 +184,7 @@ final class ChatGroupingStore {
     }
 }
 
-struct ChatGroupingEntry: Equatable {
+public struct ChatGroupingEntry: Equatable {
     var group: ChatGroupingGroup
     var index: EngineChatList.Item.Index
     var presentationData: ChatListPresentationData
@@ -192,7 +192,7 @@ struct ChatGroupingEntry: Equatable {
     var isEditing: Bool
     var unreadCount: Int
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
         return lhs.group == rhs.group && lhs.index == rhs.index && lhs.presentationData === rhs.presentationData
             && lhs.isExpanded == rhs.isExpanded && lhs.isEditing == rhs.isEditing && lhs.unreadCount == rhs.unreadCount
     }

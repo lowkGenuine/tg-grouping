@@ -1,0 +1,137 @@
+import UIKit
+import ChatListUI
+import Display
+import HarnessAppContext
+import Postbox
+import SwiftSignalKit
+import TelegramCore
+import TelegramPresentationData
+
+@objc(Application)
+public final class Application: UIApplication {}
+
+@objc(AppDelegate)
+public final class AppDelegate: NSObject, UIApplicationDelegate {
+    public func application(
+        _ application: UIApplication,
+        configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: "Default", sessionRole: session.role)
+        configuration.delegateClass = SceneDelegate.self
+        return configuration
+    }
+}
+
+private final class DemoStatusBarHost: StatusBarHost {
+    weak var scene: UIWindowScene?
+    var statusBarFrame: CGRect { self.scene?.statusBarManager?.statusBarFrame ?? .zero }
+    var keyboardWindow: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first { $0.classForCoder.description().contains("TextEffects") }
+    }
+    var keyboardView: UIView? { self.keyboardWindow?.subviews.first }
+    var isApplicationInForeground: Bool { self.scene?.activationState != .background }
+}
+
+@objc(SceneDelegate)
+public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+    public var window: UIWindow?
+    private var displayWindow: Window1?
+    private var statusBarHost: DemoStatusBarHost?
+    private var accountLoad: Disposable?
+    private var messageTimer: Foundation.Timer?
+
+    public func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else {
+            return
+        }
+        let (window, hostView) = nativeWindowHostView()
+        window.windowScene = scene
+        window.overrideUserInterfaceStyle = .light
+        hostView.containerView.backgroundColor = .white
+        let statusBarHost = DemoStatusBarHost()
+        statusBarHost.scene = scene
+        let displayWindow = Window1(hostView: hostView, statusBarHost: statusBarHost)
+        self.window = window
+        self.displayWindow = displayWindow
+        self.statusBarHost = statusBarHost
+        window.makeKeyAndVisible()
+
+        TempBox.initializeShared(basePath: NSTemporaryDirectory(), processType: "chat-grouping", launchSpecificId: Int64.random(in: 1 ... Int64.max))
+        let load = HarnessAccount.make()
+        |> mapToSignal { harness in
+            return harness.account.postbox.transaction { transaction -> HarnessAccount in
+                DemoChats.seed(transaction, ownPeerId: harness.account.peerId)
+                return harness
+            }
+        }
+        self.accountLoad = (load |> deliverOnMainQueue).start(next: { [weak self, weak displayWindow] harness in
+            guard let self, let displayWindow else {
+                return
+            }
+            let context = HarnessAccountContext(account: harness, settings: HarnessSettings())
+            (context.sharedContext as? HarnessSharedAccountContext)?.demoWindow = displayWindow
+            let theme = context.sharedContext.currentPresentationData.with { $0.theme }
+            let navigation = NavigationController(mode: .single, theme: NavigationControllerTheme(presentationTheme: theme))
+            let chats = ChatListControllerImpl(context: context, location: .chatList(groupId: .root), controlsHistoryPreload: false, hideNetworkActivityStatus: true, enableDebugActions: false)
+            navigation.setViewControllers([chats], animated: false)
+            displayWindow.viewController = navigation
+            self.listenForDemoMessages(harness.account)
+        })
+    }
+
+    private func listenForDemoMessages(_ account: Account) {
+        let command = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("grouping-incoming.txt")
+        self.messageTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true, block: { _ in
+            guard let text = try? String(contentsOf: command, encoding: .utf8), let step = Int32(text), step == 2 || step == 3 else {
+                return
+            }
+            try? FileManager.default.removeItem(at: command)
+            let _ = account.postbox.transaction { transaction in
+                let peerId = DemoChats.peerId(101)
+                let timestamp = Int32(Date().timeIntervalSince1970)
+                DemoChats.insert(transaction, id: step, peerId: peerId, timestamp: timestamp,
+                                 text: step == 2 ? "Sent the first review notes" : "Final frames are ready")
+                transaction.resetIncomingReadStates([peerId: [
+                    Namespaces.Message.Cloud: .idBased(maxIncomingReadId: 1, maxOutgoingReadId: 1, maxKnownId: step, count: step - 1, markedUnread: false)
+                ]])
+            }.startStandalone()
+        })
+    }
+}
+
+private enum DemoChats {
+    static func peerId(_ id: Int64) -> PeerId {
+        return PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(id))
+    }
+
+    static func seed(_ transaction: Transaction, ownPeerId: PeerId) {
+        let chats: [(Int64, String, String, String)] = [
+            (100, "Amelia", "Stone", "See you at 10"),
+            (101, "Maya", "Chen", "I uploaded the cover options"),
+            (102, "Leo", "Martin", "The first draft is ready"),
+            (103, "Nina", "Park", "I will send the references"),
+            (104, "Max", "Diaz", "That timing works for me"),
+            (105, "Iris", "Shaw", "Thanks for the update")
+        ]
+        let now = Int32(Date().timeIntervalSince1970)
+        for (index, chat) in chats.enumerated() {
+            let id = self.peerId(chat.0)
+            let user = TelegramUser(id: id, accessHash: nil, firstName: chat.1, lastName: chat.2, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+            transaction.updatePeersInternal([user], update: { _, updated in updated })
+            transaction.updatePeerChatListInclusion(id, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
+            self.insert(transaction, id: 1, peerId: id, timestamp: now - 60 * Int32(index + 1), text: chat.3)
+            transaction.resetIncomingReadStates([id: [
+                Namespaces.Message.Cloud: .idBased(maxIncomingReadId: 1, maxOutgoingReadId: 1, maxKnownId: 1, count: 0, markedUnread: false)
+            ]])
+        }
+        let own = TelegramUser(id: ownPeerId, accessHash: nil, firstName: "Alex", lastName: nil, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+        transaction.updatePeersInternal([own], update: { _, updated in updated })
+    }
+
+    static func insert(_ transaction: Transaction, id: Int32, peerId: PeerId, timestamp: Int32, text: String) {
+        let message = StoreMessage(id: .Id(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id)), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp, flags: [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: peerId, text: text, attributes: [], media: [])
+        let _ = transaction.addMessages([message], location: .UpperHistoryBlock)
+    }
+}

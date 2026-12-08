@@ -1,4 +1,5 @@
 name: Native chat list and Showtime
+
 on:
   push:
     branches: [main]
@@ -8,30 +9,79 @@ on:
       - 'integration.patch'
       - 'demo/**'
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   simulator:
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: TelegramMessenger/Telegram-iOS
           ref: 526846c6f3554a951760faa1896064ea02d211fb
           submodules: recursive
           path: telegram-ios
-      - name: Apply integration when present
+          persist-credentials: false
+      - name: Install native integration and offline test host
         run: |
-          if [[ -f demo/install.py ]]; then
-            python3 demo/install.py telegram-ios
-          fi
+          python3 demo/install.py telegram-ios
+          python3 demo/install_harness.py telegram-ios
       - name: Build native chat list
         working-directory: telegram-ios
         run: |
-          python3 build-system/Make/Make.py --overrideXcodeVersion build \
+          python3 build-system/Make/Make.py build \
             --configurationPath build-system/appstore-configuration.json \
             --codesigningInformationPath build-system/fake-codesigning \
-            --configuration debug_sim_arm64 --buildNumber 1 \
-            --target //submodules/ChatListUI:ChatListUI
+            --configuration debug_sim_arm64 --buildNumber "$GITHUB_RUN_NUMBER" \
+            --target //Tests/ChatGroupingHarness:ChatGroupingHarness
+      - uses: actions/checkout@v4
+        with:
+          repository: mishanaer/showtime
+          ref: 0fde55cfbe3388f92a5863e7d0392ac53a34d9ef
+          path: showtime
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare simulator and recording tools
+        run: |
+          brew install cameroncooke/axe/axe
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          python3 -m pip install -r showtime/requirements.txt
+          python3 showtime/scripts/showtime_doctor.py --record --axe "$(command -v axe)"
+          simulator="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(device["udid"] for _,devices in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) for device in devices if device["name"] == "iPhone 18 Pro"))')"
+          echo "DEMO_SIMULATOR=$simulator" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          xcrun simctl boot "$simulator"
+          xcrun simctl bootstatus "$simulator" -b
+      - name: Record and render with Showtime
+        run: |
+          package=telegram-ios/bazel-bin/Tests/ChatGroupingHarness/ChatGroupingHarness.ipa
+          stage="$(mktemp -d)"
+          unzip -q "$package" -d "$stage"
+          python3 demo/record.py --simulator "$DEMO_SIMULATOR" \
+            --app "$stage/Payload/ChatGroupingHarness.app" \
+            --showtime showtime --output "$RUNNER_TEMP/chat-grouping"
+      - name: Collect simulator diagnostics
+        if: failure() && env.DEMO_SIMULATOR != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/chat-grouping"
+          xcrun simctl io "$DEMO_SIMULATOR" screenshot "$RUNNER_TEMP/chat-grouping/failure.png" || true
+          xcrun simctl spawn "$DEMO_SIMULATOR" log show --last 3m \
+            --predicate 'process == "ChatGroupingHarness"' > "$RUNNER_TEMP/chat-grouping/simulator.log" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chat-grouping-simulator
+          path: |
+            ${{ runner.temp }}/chat-grouping/*.mp4
+            ${{ runner.temp }}/chat-grouping/*.json
+            ${{ runner.temp }}/chat-grouping/*.png
+            ${{ runner.temp }}/chat-grouping/*.log
+          if-no-files-found: ignore
