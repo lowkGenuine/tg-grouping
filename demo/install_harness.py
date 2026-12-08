@@ -8,8 +8,8 @@ import shutil
 
 def install(checkout: Path) -> None:
     project = Path(__file__).resolve().parent
-    tests = checkout / "Tests"
-    context = tests / "ComposerHarness/AppContext"
+    package = checkout / "Tests/ComposerHarness"
+    context = package / "AppContext"
     generated = context / "HarnessSharedAccountContext+Generated.swift"
     shared = context / "HarnessSharedAccountContext.swift"
     source = generated.read_text(encoding="utf-8")
@@ -28,7 +28,12 @@ def install(checkout: Path) -> None:
             raise SystemExit(f"The upstream harness changed its {property_name} stub.")
         source = source.replace(trap, f"return {expression}", 1)
 
-    shutil.copytree(project / "Harness", tests / "ChatGroupingHarness")
+    # This Bazel package already has access to Postbox for its offline fixtures.
+    harness = project / "Harness"
+    shutil.copytree(harness, package / "ChatGroupingHarness", ignore=shutil.ignore_patterns("BUILD"))
+    build = package / "BUILD"
+    with build.open("a", encoding="utf-8") as file:
+        file.write("\n\n" + (harness / "BUILD").read_text(encoding="utf-8"))
     generated.write_text(source, encoding="utf-8")
 
     # Keep the host window in the native scene. The chat list presents through the window host.

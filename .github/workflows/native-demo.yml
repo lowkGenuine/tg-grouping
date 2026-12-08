@@ -39,7 +39,7 @@ jobs:
             --configurationPath build-system/appstore-configuration.json \
             --codesigningInformationPath build-system/fake-codesigning \
             --configuration debug_sim_arm64 --buildNumber "$GITHUB_RUN_NUMBER" \
-            --target //Tests/ChatGroupingHarness:ChatGroupingHarness
+            --target //Tests/ComposerHarness:ChatGroupingHarness
       - uses: actions/checkout@v4
         with:
           repository: mishanaer/showtime
@@ -62,7 +62,7 @@ jobs:
           xcrun simctl bootstatus "$simulator" -b
       - name: Record and render with Showtime
         run: |
-          package=telegram-ios/bazel-bin/Tests/ChatGroupingHarness/ChatGroupingHarness.ipa
+          package=telegram-ios/bazel-bin/Tests/ComposerHarness/ChatGroupingHarness.ipa
           stage="$(mktemp -d)"
           unzip -q "$package" -d "$stage"
           python3 demo/record.py --simulator "$DEMO_SIMULATOR" \

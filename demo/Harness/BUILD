@@ -1,11 +1,9 @@
-load("@build_bazel_rules_apple//apple:ios.bzl", "ios_application")
-load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
-
+# Appended to Tests/ComposerHarness/BUILD by install_harness.py.
 swift_library(
     name = "ChatGroupingHarnessLib",
-    srcs = ["App.swift"],
+    srcs = ["ChatGroupingHarness/App.swift"],
     deps = [
-        "//Tests/ComposerHarness:HarnessAppContext",
+        ":HarnessAppContext",
         "//submodules/AccountContext",
         "//submodules/ChatListUI",
         "//submodules/Display",
@@ -21,7 +19,7 @@ ios_application(
     name = "ChatGroupingHarness",
     bundle_id = "org.telegram.ChatGroupingHarness",
     families = ["iphone"],
-    infoplists = ["Info.plist"],
+    infoplists = ["ChatGroupingHarness/Info.plist"],
     linkopts = ["-framework", "MediaPlayer"],
     minimum_os_version = "15.0",
     resources = [
