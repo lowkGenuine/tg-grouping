@@ -98,70 +98,35 @@ class Demo:
         if actual != expected:
             raise RuntimeError(f"Name field contains {actual!r}; expected {expected!r}")
 
-    def inject_message(self, number):
-        pending = self.tmp / "grouping-incoming.pending"
-        pending.write_text(str(number), encoding="ascii")
-        pending.replace(self.tmp / "grouping-incoming.txt")
-
-    def select_two(self, first, second, stage):
-        self.tap("Edit", id=f"{stage}.edit", region="top")
-        self.tap(first, id=f"{stage}.first", starts=True)
-        self.tap(second, id=f"{stage}.second", starts=True)
-        self.wait("Archive", region="bottom")
-        self.tap("Group", id=f"{stage}.group", region="bottom")
-
     def checkpoint(self, name):
         self.simctl("io", self.simulator, "screenshot", str(self.run / f"{name}.png"))
         self.checkpoints.append({"name": name, "time": time.monotonic() - self.start})
 
     def scene(self):
-        self.select_two("Maya Chen", "Leo Martin", "create")
+        members = ("Maya Chen", "Leo Martin")
+        self.tap("Edit", id="create.edit", region="top")
+        for index, name in enumerate(members, start=1):
+            self.tap(name, id=f"create.select_{index}", starts=True)
+        self.tap("Group", id="create.group", region="bottom")
         self.tap("New Group", id="create.new")
         time.sleep(0.5)
         self.type_name("Studio", "Studio")
         self.tap("Done", id="create.save", region="dialog")
         self.wait("Studio", starts=True)
-        self.checkpoint("01-collapsed")
-        self.tap("Studio", id="expand", starts=True)
-        child = self.wait("Maya Chen", starts=True)
-        if child[1] <= self.wait("Studio", starts=True)[1]:
-            raise RuntimeError("The expanded chat is not below its group")
-        self.checkpoint("02-expanded")
-
-        self.select_two("Nina Park", "Max Diaz", "append")
-        self.tap("Studio", id="append.existing")
-        self.wait("Edit", region="top")
-        self.tap("Edit", id="rename.edit", region="top")
-        self.tap("Studio", id="rename.open", starts=True)
-        self.tap("Rename Group", id="rename.action")
-        time.sleep(0.5)
-        self.type_name(" Design", "Studio Design")
-        self.tap("Done", id="rename.save", region="dialog")
-        self.tap("Studio Design", id="mute.open", starts=True)
-        self.tap("Mute Notifications", id="mute.action")
-        self.tap("Done", id="mute.finish", region="top")
-
-        before = self.wait("Studio Design", starts=True)[1]
-        self.inject_message(2)
-        self.wait("Studio Design", starts=True)
-        wait_for(lambda: any("1 unread" in str(row.get("AXLabel", "")) or "1 unread" in str(row.get("AXValue", "")) for row in self.tree()), "first unread message")
-        after = self.wait("Studio Design", starts=True)[1]
-        if abs(before - after) > 2:
-            raise RuntimeError(f"Muted group moved from y={before} to y={after}")
-        self.checkpoint("03-muted-incoming")
-        time.sleep(0.75)
-
-        self.tap("Edit", id="unmute.edit", region="top")
-        self.tap("Studio Design", id="unmute.open", starts=True)
-        self.tap("Unmute Notifications", id="unmute.action")
-        self.tap("Done", id="unmute.finish", region="top")
-        self.inject_message(3)
         wait_for(
-            lambda: (self.find("Studio Design", starts=True) or (0, 1000))[1] < (self.find("Amelia Stone", starts=True) or (0, 0))[1],
-            "unmuted group above the latest standalone chat",
+            lambda: all(self.find(name, starts=True) is None for name in members),
+            "both chats hidden inside the collapsed group",
         )
-        self.checkpoint("04-unmuted-incoming")
-        time.sleep(1.3)
+        self.checkpoint("01-collapsed")
+        time.sleep(0.65)
+
+        self.tap("Studio", id="expand", starts=True)
+        group_y = self.wait("Studio", starts=True)[1]
+        for name in members:
+            if self.wait(name, starts=True)[1] <= group_y:
+                raise RuntimeError(f"{name} is not below the expanded group")
+        self.checkpoint("02-expanded")
+        time.sleep(1.35)
 
     def record(self):
         driver = self.run / "showtime-typing.dylib"
