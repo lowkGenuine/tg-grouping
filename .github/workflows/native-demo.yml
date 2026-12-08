@@ -2,7 +2,7 @@ name: Native chat list and Showtime
 
 on:
   push:
-    branches: [main]
+    branches: [short-chat-grouping-demo]
     paths:
       - '.github/workflows/native-demo.yml'
       - 'Sources/**'
@@ -33,6 +33,7 @@ jobs:
           repository: TelegramMessenger/Telegram-iOS
           ref: 526846c6f3554a951760faa1896064ea02d211fb
           submodules: recursive
+          show-progress: false
           path: telegram-ios
           persist-credentials: false
       - name: Install native integration and offline test host
@@ -40,14 +41,32 @@ jobs:
         run: |
           python3 demo/install.py telegram-ios
           python3 demo/install_harness.py telegram-ios
+      - name: Identify Bazel cache
+        if: ${{ inputs.build_run_id == '' }}
+        id: bazel-cache-key
+        working-directory: telegram-ios
+        run: |
+          set -o pipefail
+          toolchain="$( (xcodebuild -version && cat versions.json && git rev-parse HEAD) | shasum -a 256 | cut -d ' ' -f 1)"
+          echo "prefix=telegram-native-v1-${RUNNER_ARCH}-${toolchain}-" >> "$GITHUB_OUTPUT"
+      - name: Restore Bazel cache
+        if: ${{ inputs.build_run_id == '' }}
+        id: bazel-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/telegram-bazel-cache
+          key: ${{ steps.bazel-cache-key.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.bazel-cache-key.outputs.prefix }}
       - name: Build native chat list
         if: ${{ inputs.build_run_id == '' }}
         working-directory: telegram-ios
         run: |
-          python3 build-system/Make/Make.py build \
+          printf '\nbuild --experimental_disk_cache_gc_max_size=4G --experimental_disk_cache_gc_idle_delay=5s\n' >> .bazelrc
+          python3 ../demo/build_native.py --log "$RUNNER_TEMP/native-build/build.log" -- \
+            python3 -u build-system/Make/Make.py --cacheDir "$RUNNER_TEMP/telegram-bazel-cache" build \
             --configurationPath build-system/appstore-configuration.json \
             --codesigningInformationPath build-system/fake-codesigning \
-            --configuration debug_sim_arm64 --buildNumber "$GITHUB_RUN_NUMBER" \
+            --configuration debug_sim_arm64 --buildNumber 1 --continueOnError \
             --target //Tests/ComposerHarness:ChatGroupingHarness
       - name: Save compiled simulator app
         if: ${{ inputs.build_run_id == '' }}
@@ -58,6 +77,21 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Upload full Bazel log
+        if: ${{ always() && inputs.build_run_id == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-log
+          path: ${{ runner.temp }}/native-build/build.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Save Bazel cache
+        if: ${{ !cancelled() && inputs.build_run_id == '' && steps.bazel-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/telegram-bazel-cache
+          key: ${{ steps.bazel-cache.outputs.cache-primary-key }}
       - name: Download compiled simulator app
         if: ${{ inputs.build_run_id != '' }}
         uses: actions/download-artifact@v4
