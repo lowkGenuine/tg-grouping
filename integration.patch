@@ -90,6 +90,24 @@
 +        }
 +    }
      private var chatListView: ChatListNodeView?
+@@ -1318,7 +1340,7 @@
+         var hasArchive = false
+         loop: for entry in entries {
+             switch entry {
+-            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
++            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry, .ChatGroupEntry:
+                 if case .GroupReferenceEntry = entry {
+                     hasArchive = true
+                 } else {
+@@ -1417,7 +1439,7 @@
+         if let chatListView = self.chatListView {
+             return chatListView.filteredEntries.compactMap { item -> EnginePeer.Id? in
+                 switch item.stableId {
+-                case .Header, .Hole, .SideListAllThreads:
++                case .Header, .Hole, .SideListAllThreads, .chatGroup:
+                     return nil
+                 case let .PeerId(value):
+                     return EnginePeer.Id(value)
 @@ -1437,2 +1459,7 @@
          self.mode = mode
 +        if case .chatList = mode, case .chatList(.root) = location, chatListFilter == nil, !previewing, !isInlineMode, !isSideList {
