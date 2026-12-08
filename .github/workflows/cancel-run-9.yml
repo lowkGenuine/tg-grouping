@@ -1,0 +1,23 @@
+name: Cancel superseded simulator run
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/cancel-run-9.yml
+permissions:
+  actions: write
+jobs:
+  cancel:
+    if: github.repository == 'lowkGenuine/tg-grouping'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Cancel run 9 only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_endpoint="repos/$GITHUB_REPOSITORY/actions/runs/48130905626"
+          status="$(gh api "$run_endpoint" --jq .status)"
+          if [[ "$status" != completed ]]; then
+            gh api --method POST "$run_endpoint/cancel"
+          fi
