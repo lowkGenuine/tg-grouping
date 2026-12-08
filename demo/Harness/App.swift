@@ -107,6 +107,11 @@ private enum DemoChats {
     }
 
     static func seed(_ transaction: Transaction, ownPeerId: PeerId) {
+        for group in [PeerGroupId.root, .group(1)] {
+            for hole in transaction.allChatListHoles(groupId: group) {
+                transaction.replaceChatListHole(groupId: group, index: hole.index, hole: nil)
+            }
+        }
         let chats: [(Int64, String, String, String)] = [
             (100, "Amelia", "Stone", "See you at 10"),
             (101, "Maya", "Chen", "I uploaded the cover options"),

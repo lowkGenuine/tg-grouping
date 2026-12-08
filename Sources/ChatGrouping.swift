@@ -18,7 +18,7 @@ final class ChatGroupingStore {
     private var groups: [ChatGroupingGroup]
     private var expanded = Set<UUID>()
     private var visiblePositions: [Int64: Int32] = [:]
-    private var incomingMessageIds: [Int64: Int32] = [:]
+    private var latestCloudMessageIds: [Int64: Int32] = [:]
 
     init(accountId: Int64, persist: Bool = true) {
         let storageKey = "ChatListGrouping.v1.\(accountId)"
@@ -129,13 +129,12 @@ final class ChatGroupingStore {
             let peerId = peer.peer.peerId.toInt64()
             self.visiblePositions[peerId] = index.messageIndex.timestamp
 
-            if let message = peer.messages.last(where: { $0.flags.contains(.Incoming) }),
-               message.id.namespace == Namespaces.Message.Cloud {
-                let previousId = self.incomingMessageIds[peerId]
+            if let message = peer.messages.filter({ $0.id.namespace == Namespaces.Message.Cloud }).max(by: { $0.id.id < $1.id.id }) {
+                let previousId = self.latestCloudMessageIds[peerId]
                 if message.id.id > (previousId ?? 0) {
-                    self.incomingMessageIds[peerId] = message.id.id
-                    if let previousId, message.id.id > previousId, let groupIndex = membership[peerId],
-                       self.groups[groupIndex].notificationsEnabled, !peer.isRemovedFromTotalUnreadCount,
+                    self.latestCloudMessageIds[peerId] = message.id.id
+                    if previousId != nil, message.flags.contains(.Incoming), let groupIndex = membership[peerId],
+                       self.groups[groupIndex].notificationsEnabled, peer.readState?.isMuted == false,
                        peer.readState?.isUnread == true, message.timestamp > self.groups[groupIndex].position {
                         self.groups[groupIndex].position = message.timestamp
                         orderChanged = true

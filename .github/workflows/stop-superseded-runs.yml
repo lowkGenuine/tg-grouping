@@ -1,0 +1,22 @@
+name: Stop superseded simulator runs
+on:
+  push:
+    paths:
+      - .github/workflows/stop-superseded-runs.yml
+permissions:
+  actions: write
+jobs:
+  cancel:
+    if: github.repository == 'lowkGenuine/tg-grouping'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in 48084486589 48085549367 48086834901; do
+            status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)"
+            if [[ "$status" != completed ]]; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel"
+            fi
+          done
