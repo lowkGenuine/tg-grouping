@@ -1,0 +1,423 @@
+--- a/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
+@@ -14,2 +14,3 @@
+     case GroupId(EngineChatList.Group)
++    case chatGroup(UUID)
+     case ContactId(EnginePeer.Id)
+@@ -126,2 +127,3 @@
+         var displayAsTopicList: Bool
++        var isChatGroupMember: Bool = false
+         
+@@ -194,3 +196,3 @@
+             }
+-            if lhs.isSideListAllThreadsItem != rhs.isSideListAllThreadsItem {
++            if lhs.isChatGroupMember != rhs.isChatGroupMember || lhs.isSideListAllThreadsItem != rhs.isSideListAllThreadsItem {
+                 return false
+@@ -429,2 +431,3 @@
+     case GroupReferenceEntry(GroupReferenceEntryData)
++    case ChatGroupEntry(ChatGroupingEntry)
+     case ContactEntry(ContactEntryData)
+@@ -444,2 +447,4 @@
+             return .index(.chatList(EngineChatList.Item.Index.ChatList(pinningIndex: nil, messageIndex: holeIndex)))
++        case let .ChatGroupEntry(entry):
++            return .index(entry.index)
+         case let .GroupReferenceEntry(groupReferenceEntry):
+@@ -477,2 +482,4 @@
+             return .Hole(Int64(holeIndex.id.id))
++        case let .ChatGroupEntry(entry):
++            return .chatGroup(entry.group.id)
+         case let .GroupReferenceEntry(groupReferenceEntry):
+@@ -519,2 +526,7 @@
+                 }
++            case let .ChatGroupEntry(entry):
++                if case let .ChatGroupEntry(other) = rhs {
++                    return entry == other
++                }
++                return false
+             case let .GroupReferenceEntry(groupReferenceEntry):
+--- a/submodules/ChatListUI/Sources/Node/ChatListNode.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListNode.swift
+@@ -90,2 +90,3 @@
+     let groupSelected: (EngineChatList.Group) -> Void
++    var chatGroupingSelected: ((ChatGroupingEntry) -> Void)?
+     let addContact: (String) -> Void
+@@ -313,2 +314,3 @@
+     public var archiveStoryState: StoryState?
++    var chatGroupingRevision = 0
+     
+@@ -350,3 +352,3 @@
+         }
+-        if lhs.editing != rhs.editing {
++        if lhs.editing != rhs.editing || lhs.chatGroupingRevision != rhs.chatGroupingRevision {
+             return false
+@@ -510,3 +512,4 @@
+                         hiddenOffset: threadInfo?.isHidden == true && !revealed,
+-                        interaction: nodeInteraction
++                        interaction: nodeInteraction,
++                        isChatGroupMember: peerEntry.isChatGroupMember
+                     ), directionHint: entry.directionHint)
+@@ -740,2 +743,6 @@
+             return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListHoleItem(theme: theme), directionHint: entry.directionHint)
++        case let .ChatGroupEntry(group):
++            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: chatGroupingListItem(group, selected: { [weak nodeInteraction] entry in
++                nodeInteraction?.chatGroupingSelected?(entry)
++            }), directionHint: entry.directionHint)
+         case let .GroupReferenceEntry(groupReferenceEntry):
+@@ -883,3 +890,4 @@
+                             hiddenOffset: threadInfo?.isHidden == true && !revealed,
+-                            interaction: nodeInteraction
++                            interaction: nodeInteraction,
++                            isChatGroupMember: peerEntry.isChatGroupMember
+                     ), directionHint: entry.directionHint)
+@@ -1063,2 +1071,6 @@
+                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListHoleItem(theme: theme), directionHint: entry.directionHint)
++            case let .ChatGroupEntry(group):
++                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: chatGroupingListItem(group, selected: { [weak nodeInteraction] entry in
++                    nodeInteraction?.chatGroupingSelected?(entry)
++                }), directionHint: entry.directionHint)
+             case let .GroupReferenceEntry(groupReferenceEntry):
+@@ -1284,2 +1296,12 @@
+     private let viewProcessingQueue = Queue()
++    let chatGrouping: ChatGroupingStore?
++    var editChatGrouping: ((ChatGroupingGroup) -> Void)?
++
++    func refreshChatGrouping() {
++        self.updateState { state in
++            var state = state
++            state.chatGroupingRevision &+= 1
++            return state
++        }
++    }
+     private var chatListView: ChatListNodeView?
+@@ -1437,2 +1459,7 @@
+         self.mode = mode
++        if case .chatList = mode, case .chatList(.root) = location, chatListFilter == nil, !previewing, !isInlineMode, !isSideList {
++            self.chatGrouping = ChatGroupingStore(accountId: context.account.id.int64)
++        } else {
++            self.chatGrouping = nil
++        }
+         self.animationCache = animationCache
+@@ -1962,2 +1989,3 @@
+         let viewProcessingQueue = self.viewProcessingQueue
++        let chatGrouping = self.chatGrouping
+         
+@@ -2542,2 +2570,5 @@
+             
++            if filter == nil, let chatGrouping, !isLoading {
++                entries = chatGrouping.arrange(entries, accountPeerId: accountPeerId)
++            }
+             let processedView = ChatListNodeView(originalList: update.list, filteredEntries: entries, isLoading: isLoading, filter: filter)
+@@ -2672,2 +2703,5 @@
+                 }
++                if previousState.chatGroupingRevision != state.chatGroupingRevision {
++                    disableAnimations = false
++                }
+                 if previousState.selectedAdditionalCategoryIds != state.selectedAdditionalCategoryIds {
+@@ -2796,2 +2830,13 @@
+         
++        nodeInteraction.chatGroupingSelected = { [weak self] entry in
++            guard let self, let chatGrouping = self.chatGrouping else {
++                return
++            }
++            if self.currentState.editing {
++                self.editChatGrouping?(entry.group)
++            } else {
++                chatGrouping.toggleExpanded(entry.group.id)
++                self.refreshChatGrouping()
++            }
++        }
+         self.interaction = nodeInteraction
+@@ -3562,3 +3607,3 @@
+                             switch entry {
+-                            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
++                            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry, .ChatGroupEntry:
+                                 if case .GroupReferenceEntry = entry {
+--- a/submodules/ChatListUI/Sources/Node/ChatListItem.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListItem.swift
+@@ -570,3 +570,5 @@
+     
+-    public init(presentationData: ChatListPresentationData, context: AccountContext, chatListLocation: ChatListControllerLocation, filterData: ChatListItemFilterData?, index: EngineChatList.Item.Index, content: ChatListItemContent, editing: Bool, hasActiveRevealControls: Bool, selected: Bool, header: ListViewItemHeader?, enabledContextActions: EnabledContextActions?, hiddenOffset: Bool, interaction: ChatListNodeInteraction, useCommunityViewLayout: Bool = false, hideCommunityAvatarBadge: Bool = false, displayHiddenPeerIcon: Bool = false) {
++    let isChatGroupMember: Bool
++
++    public init(presentationData: ChatListPresentationData, context: AccountContext, chatListLocation: ChatListControllerLocation, filterData: ChatListItemFilterData?, index: EngineChatList.Item.Index, content: ChatListItemContent, editing: Bool, hasActiveRevealControls: Bool, selected: Bool, header: ListViewItemHeader?, enabledContextActions: EnabledContextActions?, hiddenOffset: Bool, interaction: ChatListNodeInteraction, useCommunityViewLayout: Bool = false, hideCommunityAvatarBadge: Bool = false, displayHiddenPeerIcon: Bool = false, isChatGroupMember: Bool = false) {
+         self.presentationData = presentationData
+@@ -587,2 +589,3 @@
+         self.displayHiddenPeerIcon = displayHiddenPeerIcon
++        self.isChatGroupMember = isChatGroupMember
+     }
+@@ -2755,3 +2758,3 @@
+             
+-            let leftInset: CGFloat = params.leftInset + avatarLeftInset
++            let leftInset: CGFloat = params.leftInset + avatarLeftInset + (item.isChatGroupMember ? 14.0 : 0.0)
+             
+--- a/submodules/ChatListUI/Sources/Node/ChatListViewTransition.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListViewTransition.swift
+@@ -54,3 +54,41 @@
+     return Signal<ChatListNodeViewTransition, NoError> { subscriber in
+-        let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromView?.filteredEntries ?? [], rightList: toView.filteredEntries, allUpdated: forceAllUpdated)
++        let previousEntries = fromView?.filteredEntries ?? []
++        let nextEntries = toView.filteredEntries
++        let hasGrouping = (previousEntries + nextEntries).contains(where: {
++            if case .ChatGroupEntry = $0 {
++                return true
++            }
++            return false
++        })
++        let deleteIndices: [Int]
++        let indicesAndItems: [(Int, ChatListNodeEntry, Int?)]
++        let updateIndices: [(Int, ChatListNodeEntry, Int)]
++        if hasGrouping {
++            // Expanded children follow their parent even when their independent sort keys differ.
++            let difference = nextEntries.map(\.stableId).difference(from: previousEntries.map(\.stableId)).inferringMoves()
++            var deleted: [Int] = []
++            var inserted: [(Int, ChatListNodeEntry, Int?)] = []
++            var insertedIndices = Set<Int>()
++            for change in difference {
++                switch change {
++                case let .remove(offset, _, _):
++                    deleted.append(offset)
++                case let .insert(offset, _, associatedWith):
++                    inserted.append((offset, nextEntries[offset], associatedWith))
++                    insertedIndices.insert(offset)
++                }
++            }
++            let previousIndices = Dictionary(uniqueKeysWithValues: previousEntries.enumerated().map { ($1.stableId, $0) })
++            deleteIndices = deleted
++            indicesAndItems = inserted
++            updateIndices = nextEntries.enumerated().compactMap { index, entry in
++                guard !insertedIndices.contains(index), let oldIndex = previousIndices[entry.stableId],
++                      forceAllUpdated || previousEntries[oldIndex] != entry else {
++                    return nil
++                }
++                return (index, entry, oldIndex)
++            }
++        } else {
++            (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: previousEntries, rightList: nextEntries, allUpdated: forceAllUpdated)
++        }
+         
+--- a/submodules/Display/Source/Toolbar.swift
++++ b/submodules/Display/Source/Toolbar.swift
+@@ -33,4 +33,5 @@
+     public let middleAction: ToolbarAction?
++    public let groupChatsAction: ToolbarAction?
+     
+-    public init(leftAction: ToolbarAction?, rightAction: ToolbarAction?, middleAction: ToolbarAction?) {
++    public init(leftAction: ToolbarAction?, rightAction: ToolbarAction?, middleAction: ToolbarAction?, groupChatsAction: ToolbarAction? = nil) {
+         self.leftAction = leftAction
+@@ -38,2 +39,3 @@
+         self.middleAction = middleAction
++        self.groupChatsAction = groupChatsAction
+     }
+--- a/submodules/Display/Source/ToolbarNode.swift
++++ b/submodules/Display/Source/ToolbarNode.swift
+@@ -8,2 +8,3 @@
+     case middle
++    case groupChats
+ }
+--- a/submodules/ChatListUI/Sources/ChatListControllerNode.swift
++++ b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
+@@ -1992,9 +1992,16 @@
+                     },
+-                    centralItem: toolbarData.middleAction.flatMap { value in
+-                        return GlassControlPanelComponent.Item(
+-                            items: [GlassControlGroupComponent.Item(
+-                                id: "right_" + value.title,
+-                                content: .text(value.title),
+-                                foregroundColor: value.customTitleColor,
+-                                action: value.isEnabled ? { [weak self] in
++                    centralItem: {
++                        let actions: [(ToolbarActionOption, ToolbarAction?)] = [
++                            (.middle, toolbarData.middleAction),
++                            (.groupChats, toolbarData.groupChatsAction)
++                        ]
++                        let items: [GlassControlGroupComponent.Item] = actions.compactMap { option, action in
++                            guard let action else {
++                                return nil
++                            }
++                            return GlassControlGroupComponent.Item(
++                                id: "middle_\(option)",
++                                content: .text(action.title),
++                                foregroundColor: action.customTitleColor,
++                                action: action.isEnabled ? { [weak self] in
+                                     guard let self else {
+@@ -2002,8 +2009,8 @@
+                                     }
+-                                    self.toolbarActionSelected?(.middle)
++                                    self.toolbarActionSelected?(option)
+                                 } : nil
+-                            )],
+-                            background: .panel
+-                        )
+-                    },
++                            )
++                        }
++                        return items.isEmpty ? nil : GlassControlPanelComponent.Item(items: items, background: .panel)
++                    }(),
+                     rightItem: toolbarData.rightAction.flatMap { value in
+--- a/submodules/TabBarUI/Sources/TabBarContollerNode.swift
++++ b/submodules/TabBarUI/Sources/TabBarContollerNode.swift
+@@ -422,9 +422,16 @@
+                     },
+-                    centralItem: toolbarData.middleAction.flatMap { value in
+-                        return GlassControlPanelComponent.Item(
+-                            items: [GlassControlGroupComponent.Item(
+-                                id: "right_" + value.title,
+-                                content: .text(value.title),
+-                                foregroundColor: value.customTitleColor,
+-                                action: value.isEnabled ? { [weak self] in
++                    centralItem: {
++                        let actions: [(ToolbarActionOption, ToolbarAction?)] = [
++                            (.middle, toolbarData.middleAction),
++                            (.groupChats, toolbarData.groupChatsAction)
++                        ]
++                        let items: [GlassControlGroupComponent.Item] = actions.compactMap { option, action in
++                            guard let action else {
++                                return nil
++                            }
++                            return GlassControlGroupComponent.Item(
++                                id: "middle_\(option)",
++                                content: .text(action.title),
++                                foregroundColor: action.customTitleColor,
++                                action: action.isEnabled ? { [weak self] in
+                                     guard let self else {
+@@ -432,8 +439,8 @@
+                                     }
+-                                    self.toolbarActionSelected(.middle)
++                                    self.toolbarActionSelected(option)
+                                 } : nil
+-                            )],
+-                            background: .panel
+-                        )
+-                    },
++                            )
++                        }
++                        return items.isEmpty ? nil : GlassControlPanelComponent.Item(items: items, background: .panel)
++                    }(),
+                     rightItem: toolbarData.rightAction.flatMap { value in
+--- a/submodules/ChatListUI/Sources/ChatListController.swift
++++ b/submodules/ChatListUI/Sources/ChatListController.swift
+@@ -1965,2 +1965,5 @@
+         
++        self.chatListDisplayNode.mainContainerNode.currentItemNode.editChatGrouping = { [weak self] group in
++            self?.presentChatGroupingActions(group)
++        }
+         self.chatListDisplayNode.toolbarActionSelected = { [weak self] action in
+@@ -5016,2 +5019,73 @@
+     
++    private func presentChatGroupingPicker(peerIds: Set<EnginePeer.Id>) {
++        let node = self.chatListDisplayNode.effectiveContainerNode.currentItemNode
++        guard peerIds.count >= 2, let store = node.chatGrouping, store.canGroup(peerIds) else {
++            return
++        }
++        let strings = self.presentationData.strings
++        var choices: [(String, ActionSheetButtonColor, () -> Void)] = []
++        choices.append((strings.ChatGrouping_NewGroup, .accent, { [weak self, weak node] in
++            guard let self else {
++                return
++            }
++            self.present(chatGroupingNameAlert(context: self.context, updatedPresentationData: self.updatedPresentationData, currentTitle: nil, apply: { [weak self, weak node] title in
++                store.add(peerIds, to: nil, title: title)
++                node?.refreshChatGrouping()
++                self?.donePressed()
++            }), in: .window(.root))
++        }))
++        for group in store.availableGroups() {
++            choices.append((group.title, .accent, { [weak self, weak node] in
++                store.add(peerIds, to: group.id)
++                node?.refreshChatGrouping()
++                self?.donePressed()
++            }))
++        }
++        self.presentChatGroupingSheet(choices)
++    }
++
++    private func presentChatGroupingActions(_ group: ChatGroupingGroup) {
++        let node = self.chatListDisplayNode.effectiveContainerNode.currentItemNode
++        guard let store = node.chatGrouping else {
++            return
++        }
++        let strings = self.presentationData.strings
++        self.presentChatGroupingSheet([
++            (strings.ChatGrouping_RenameGroup, .accent, { [weak self, weak node] in
++                guard let self else {
++                    return
++                }
++                self.present(chatGroupingNameAlert(context: self.context, updatedPresentationData: self.updatedPresentationData, currentTitle: group.title, apply: { [weak node] title in
++                    store.rename(group.id, to: title)
++                    node?.refreshChatGrouping()
++                }), in: .window(.root))
++            }),
++            (group.notificationsEnabled ? strings.ChatGrouping_Mute : strings.ChatGrouping_Unmute, .accent, { [weak node] in
++                store.setNotifications(group.id, enabled: !group.notificationsEnabled)
++                node?.refreshChatGrouping()
++            }),
++            (strings.ChatGrouping_Ungroup, .destructive, { [weak node] in
++                store.dissolve(group.id)
++                node?.refreshChatGrouping()
++            })
++        ])
++    }
++
++    private func presentChatGroupingSheet(_ choices: [(String, ActionSheetButtonColor, () -> Void)]) {
++        let sheet = ActionSheetController(presentationData: self.presentationData)
++        let items = choices.map { title, color, action in
++            return ActionSheetButtonItem(title: title, color: color, action: { [weak sheet] in
++                sheet?.dismissAnimated()
++                action()
++            })
++        }
++        sheet.setItemGroups([
++            ActionSheetItemGroup(items: items),
++            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak sheet] in
++                sheet?.dismissAnimated()
++            })])
++        ])
++        self.present(sheet, in: .window(.root))
++    }
++
+     override public func toolbarActionSelected(action: ToolbarActionOption) {
+@@ -5019,2 +5093,6 @@
+         let threadIds = self.chatListDisplayNode.effectiveContainerNode.currentItemNode.currentState.selectedThreadIds
++        if case .groupChats = action {
++            self.presentChatGroupingPicker(peerIds: peerIds)
++            return
++        }
+         if case .left = action {
+@@ -6315,3 +6393,3 @@
+     override public func setToolbar(_ toolbar: Toolbar?, transition: ContainedViewLayoutTransition) {
+-        if case .chatList(.root) = self.chatListDisplayNode.mainContainerNode.location {
++        if case .chatList(.root) = self.chatListDisplayNode.mainContainerNode.location, self.parent is TabBarController {
+             super.setToolbar(toolbar, transition: transition)
+@@ -7218,3 +7296,9 @@
+                     }
+-                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil)
++                    let groupChatsAction: ToolbarAction?
++                    if peerIds.count >= 2, containerNode.currentItemNode.chatGrouping?.canGroup(peerIds) == true {
++                        groupChatsAction = ToolbarAction(title: presentationData.strings.ChatGrouping_Group, isEnabled: true)
++                    } else {
++                        groupChatsAction = nil
++                    }
++                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil, groupChatsAction: groupChatsAction)
+                 } else if case .forum = strongSelf.location {
+--- a/submodules/ChatListUI/BUILD
++++ b/submodules/ChatListUI/BUILD
+@@ -135,2 +135,3 @@
+         "//submodules/TelegramUI/Components/AlertComponent",
++        "//submodules/TelegramUI/Components/AlertComponent/AlertInputFieldComponent",
+         "//submodules/TelegramUI/Components/AlertComponent/AlertHeaderComponent",
+--- a/Telegram/Telegram-iOS/en.lproj/Localizable.strings
++++ b/Telegram/Telegram-iOS/en.lproj/Localizable.strings
+@@ -17344 +17344,13 @@
+ "VoiceOver.Passcode.Incorrect" = "Incorrect passcode. Please try again.";
++
++"ChatGrouping.Group" = "Group";
++"ChatGrouping.NewGroup" = "New Group";
++"ChatGrouping.RenameGroup" = "Rename Group";
++"ChatGrouping.Name" = "Group Name";
++"ChatGrouping.Mute" = "Mute Notifications";
++"ChatGrouping.Unmute" = "Unmute Notifications";
++"ChatGrouping.Muted" = "Muted";
++"ChatGrouping.Ungroup" = "Ungroup Chats";
++"ChatGrouping.Unread" = "unread";
++"ChatGrouping.Chat" = "chat";
++"ChatGrouping.Chats" = "chats";
