@@ -1,0 +1,25 @@
+name: Cancel superseded simulator run
+
+on:
+  push:
+    branches: [chat-group-avatar-animation]
+    paths: ['.github/workflows/cancel-superseded-run.yml']
+
+permissions: {}
+
+jobs:
+  cancel:
+    if: github.repository == 'lowkGenuine/tg-grouping'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel simulator run 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_path="repos/$GITHUB_REPOSITORY/actions/runs/48298637111"
+          if [[ "$(gh api "$run_path" --jq .status)" != completed ]]; then
+            gh api --method POST "$run_path/cancel"
+          fi
