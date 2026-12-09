@@ -1,0 +1,239 @@
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageNotificationItem/Sources/ChatMessageNotificationItem.swift b/submodules/TelegramUI/Components/Chat/ChatMessageNotificationItem/Sources/ChatMessageNotificationItem.swift
+index 06afc44..4416475 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageNotificationItem/Sources/ChatMessageNotificationItem.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageNotificationItem/Sources/ChatMessageNotificationItem.swift
+@@ -26,6 +26,7 @@ public final class ChatMessageNotificationItem: NotificationItem {
+     public let nameDisplayOrder: PresentationPersonNameOrder
+     public let messages: [EngineRawMessage]
+     public let threadData: EngineMessageHistoryThreadData?
++    public let previewAction: ((ASDisplayNode, ContextGesture, @escaping () -> Void) -> Bool)?
+     public let tapAction: () -> Bool
+     public let expandAction: (@escaping () -> (ASDisplayNode?, () -> Void)) -> Void
+     
+@@ -33,7 +34,7 @@ public final class ChatMessageNotificationItem: NotificationItem {
+         return messages.first?.id.peerId
+     }
+     
+-    public init(context: AccountContext, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, messages: [EngineRawMessage], threadData: EngineMessageHistoryThreadData?, tapAction: @escaping () -> Bool, expandAction: @escaping (() -> (ASDisplayNode?, () -> Void)) -> Void) {
++    public init(context: AccountContext, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, messages: [EngineRawMessage], threadData: EngineMessageHistoryThreadData?, tapAction: @escaping () -> Bool, expandAction: @escaping (() -> (ASDisplayNode?, () -> Void)) -> Void, previewAction: ((ASDisplayNode, ContextGesture, @escaping () -> Void) -> Bool)? = nil) {
+         self.context = context
+         self.strings = strings
+         self.dateTimeFormat = dateTimeFormat
+@@ -42,6 +43,7 @@ public final class ChatMessageNotificationItem: NotificationItem {
+         self.threadData = threadData
+         self.tapAction = tapAction
+         self.expandAction = expandAction
++        self.previewAction = previewAction
+     }
+     
+     public func node(compact: Bool) -> NotificationItemNode {
+diff --git a/submodules/TelegramUI/Sources/ApplicationContext.swift b/submodules/TelegramUI/Sources/ApplicationContext.swift
+index b39174f..16eb408 100644
+--- a/submodules/TelegramUI/Sources/ApplicationContext.swift
++++ b/submodules/TelegramUI/Sources/ApplicationContext.swift
+@@ -512,6 +512,26 @@ final class AuthorizedApplicationContext {
+                                         chatController.presentationArguments = ChatControllerOverlayPresentationData(expandData: expandData())
+                                         (strongSelf.rootController.viewControllers.last as? ViewController)?.present(chatController, in: .window(.root), with: ChatControllerOverlayPresentationData(expandData: expandData()))
+                                     }
++                                }, previewAction: firstMessage.id.peerId.namespace == Namespaces.Peer.SecretChat ? nil : { [weak self] sourceNode, gesture, dismissed in
++                                    guard let self else {
++                                        return false
++                                    }
++                                    return presentChatNotificationPreview(
++                                        context: self.context,
++                                        navigationController: self.rootController,
++                                        chatLocation: chatLocation.asChatLocation,
++                                        messageId: firstMessage.id,
++                                        sourceNode: sourceNode,
++                                        gesture: gesture,
++                                        openChat: { [weak self] in
++                                            guard let self else {
++                                                return
++                                            }
++                                            let subject: ChatControllerSubject = .message(id: .id(firstMessage.id), highlight: nil, timecode: nil, setupReply: false)
++                                            self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self.rootController, context: self.context, chatLocation: chatLocation, subject: subject))
++                                        },
++                                        dismissed: dismissed
++                                    )
+                                 }))
+                             }
+                         })
+diff --git a/submodules/TelegramUI/Sources/ChatNotificationPreview.swift b/submodules/TelegramUI/Sources/ChatNotificationPreview.swift
+new file mode 100644
+index 0000000..0911c75
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/ChatNotificationPreview.swift
+@@ -0,0 +1,83 @@
++import AsyncDisplayKit
++import ContextUI
++import Display
++import AccountContext
++import SwiftSignalKit
++import TelegramCore
++import UIKit
++
++private final class ChatNotificationPreviewSource: ContextControllerContentSource {
++    let controller: ViewController
++    weak var navigationController: NavigationController?
++    private weak var sourceNode: ASDisplayNode?
++    let passthroughTouches = true
++
++    init(controller: ViewController, navigationController: NavigationController, sourceNode: ASDisplayNode) {
++        self.controller = controller
++        self.navigationController = navigationController
++        self.sourceNode = sourceNode
++    }
++
++    func transitionInfo() -> ContextControllerTakeControllerInfo? {
++        return ContextControllerTakeControllerInfo(
++            contentAreaInScreenSpace: mainWindowScreenBounds,
++            sourceNode: { [weak sourceNode = self.sourceNode] in
++                guard let sourceNode, sourceNode.view.window != nil else {
++                    return nil
++                }
++                return (sourceNode.view, sourceNode.bounds)
++            }
++        )
++    }
++
++    func animatedIn() {}
++}
++
++/// Presents the native read-only chat preview over the current navigation stack.
++public func presentChatNotificationPreview(
++    context: AccountContext,
++    navigationController: NavigationController,
++    chatLocation: ChatLocation,
++    messageId: EngineMessage.Id,
++    sourceNode: ASDisplayNode,
++    gesture: ContextGesture,
++    openChat: @escaping () -> Void,
++    dismissed: @escaping () -> Void
++) -> Bool {
++    guard sourceNode.view.window != nil,
++          messageId.peerId.namespace != Namespaces.Peer.SecretChat,
++          !navigationController.globalOverlayControllers.contains(where: { $0 is ContextController }) else {
++        return false
++    }
++
++    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
++    let chat = ChatControllerImpl(
++        context: context,
++        chatLocation: chatLocation,
++        subject: .message(id: .id(messageId), highlight: nil, timecode: nil, setupReply: false),
++        mode: .standard(.previewing)
++    )
++    chat.customNavigationController = navigationController
++    chat.canReadHistory.set(false)
++
++    let source = ChatNotificationPreviewSource(controller: chat, navigationController: navigationController, sourceNode: sourceNode)
++    let items: [ContextMenuItem] = [
++        .action(ContextMenuActionItem(text: presentationData.strings.SavedMessages_OpenChat, icon: { _ in nil }, action: { controller, _ in
++            controller?.dismiss(completion: openChat)
++        }))
++    ]
++    let controller = makeContextController(
++        context: context,
++        presentationData: presentationData,
++        source: .controller(source),
++        items: .single(ContextController.Items(content: .list(items))),
++        gesture: gesture
++    )
++    controller.dismissed = dismissed
++    chat.dismissPreviewing = { [weak controller] _ in
++        controller?.dismiss()
++        return {}
++    }
++    navigationController.presentOverlay(controller: controller, inGlobal: true)
++    return true
++}
+diff --git a/submodules/TelegramUI/Sources/NotificationContainerControllerNode.swift b/submodules/TelegramUI/Sources/NotificationContainerControllerNode.swift
+index 7221f5d..36db205 100644
+--- a/submodules/TelegramUI/Sources/NotificationContainerControllerNode.swift
++++ b/submodules/TelegramUI/Sources/NotificationContainerControllerNode.swift
+@@ -100,9 +100,9 @@ final class NotificationContainerControllerNode: ASDisplayNode {
+         let itemNode = item.node(compact: useCompactLayout)
+         let containerNode = NotificationItemContainerNode(theme: self.presentationData.theme, contentNode: itemNode)
+         containerNode.item = item
+-        containerNode.dismissed = { [weak self] item in
++        containerNode.dismissed = { [weak self, weak containerNode] _ in
+             if let strongSelf = self {
+-                if let (topItem, topItemNode) = strongSelf.topItemAndNode, topItem.groupingKey != nil && topItem.groupingKey == item.groupingKey {
++                if let (_, topItemNode) = strongSelf.topItemAndNode, topItemNode === containerNode {
+                     topItemNode.removeFromSupernode()
+                     strongSelf.topItemAndNode = nil
+                     
+diff --git a/submodules/TelegramUI/Sources/NotificationItemContainerNode.swift b/submodules/TelegramUI/Sources/NotificationItemContainerNode.swift
+index 5ebd89d..53b9bb9 100644
+--- a/submodules/TelegramUI/Sources/NotificationItemContainerNode.swift
++++ b/submodules/TelegramUI/Sources/NotificationItemContainerNode.swift
+@@ -87,6 +87,7 @@ final class NotificationItemContainerNode: ASDisplayNode {
+     private var dismissCompletions: [() -> Void] = []
+         
+     var item: NotificationItem?
++    private var isPreviewing = false
+     
+     private var hapticFeedback: HapticFeedback?
+     private var willBeExpanded = false {
+@@ -148,6 +149,34 @@ final class NotificationItemContainerNode: ASDisplayNode {
+             panRecognizer.delaysTouchesBegan = false
+             panRecognizer.cancelsTouchesInView = false
+             self.view.addGestureRecognizer(panRecognizer)
++            if let messageItem = self.item as? ChatMessageNotificationItem, messageItem.previewAction != nil {
++                let gesture = ContextGesture(target: nil, action: nil)
++                gesture.shouldBegin = { [weak self] _ in
++                    guard let self else {
++                        return false
++                    }
++                    return !self.isDismissing && !self.isDismissed && !self.isPreviewing
++                }
++                gesture.activated = { [weak self] gesture, _ in
++                    guard let self, !self.isDismissing, !self.isDismissed, !self.isPreviewing,
++                          let item = self.item as? ChatMessageNotificationItem, let previewAction = item.previewAction else {
++                        return
++                    }
++                    if previewAction(self.animationContainerNode, gesture, { [weak self] in
++                        guard let self else {
++                            return
++                        }
++                        self.isPreviewing = false
++                        self.animateOut { [weak self] in
++                            self?.dismissed?(item)
++                        }
++                    }) {
++                        self.isPreviewing = true
++                        self.cancelTimeout?(item)
++                    }
++                }
++                self.view.addGestureRecognizer(gesture)
++            }
+         }
+     }
+     
+@@ -363,7 +392,7 @@ final class NotificationItemContainerNode: ASDisplayNode {
+     }
+     
+     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+-        guard !self.isDismissing, !self.isDismissed, let contentNode = self.contentNode, contentNode.supernode === self.animationContainerNode else {
++        guard !self.isDismissing, !self.isDismissed, !self.isPreviewing, let contentNode = self.contentNode, contentNode.supernode === self.animationContainerNode else {
+             return nil
+         }
+         let contentPoint: CGPoint
+@@ -384,7 +413,7 @@ final class NotificationItemContainerNode: ASDisplayNode {
+     }
+     
+     @objc func tapGesture(_ recognizer: UITapGestureRecognizer) {
+-        guard !self.isDismissing, !self.isDismissed else {
++        guard !self.isDismissing, !self.isDismissed, !self.isPreviewing else {
+             return
+         }
+         if case .ended = recognizer.state {
+@@ -406,7 +435,7 @@ final class NotificationItemContainerNode: ASDisplayNode {
+     }
+     
+     @objc func panGesture(_ recognizer: UIPanGestureRecognizer) {
+-        guard !self.isDismissing, !self.isDismissed else {
++        guard !self.isDismissing, !self.isDismissed, !self.isPreviewing else {
+             return
+         }
+         switch recognizer.state {
