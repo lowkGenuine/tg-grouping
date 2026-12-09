@@ -40,30 +40,34 @@ final class ChatGroupingStore {
         return peerIds.count >= 2 && peerIds.allSatisfy { self.visiblePositions[$0.toInt64()] != nil }
     }
 
-    func add(_ peerIds: Set<EnginePeer.Id>, to groupId: UUID?, title: String? = nil) {
+    @discardableResult
+    func add(_ peerIds: Set<EnginePeer.Id>, to groupId: UUID?, title: String? = nil) -> UUID? {
         self.lock.lock()
         defer { self.lock.unlock() }
         let members = Set(peerIds.map { $0.toInt64() }.filter { self.visiblePositions[$0] != nil })
         guard !members.isEmpty else {
-            return
+            return nil
         }
+        let destination: UUID
         if let groupId {
             guard let index = self.groups.firstIndex(where: { $0.id == groupId }) else {
-                return
+                return nil
             }
+            destination = groupId
             self.groups[index].members.formUnion(members)
         } else if let title, !title.isEmpty {
+            destination = UUID()
             let position = members.compactMap { self.visiblePositions[$0] }.max() ?? 0
-            self.groups.append(ChatGroupingGroup(id: UUID(), title: title, members: members, notificationsEnabled: true, position: position))
+            self.groups.append(ChatGroupingGroup(id: destination, title: title, members: members, notificationsEnabled: true, position: position))
         } else {
-            return
+            return nil
         }
-        let destination = groupId ?? self.groups.last?.id
         for index in self.groups.indices where self.groups[index].id != destination {
             self.groups[index].members.subtract(members)
         }
         self.groups.removeAll(where: { $0.members.isEmpty })
         self.persist()
+        return destination
     }
 
     func rename(_ id: UUID, to title: String) {

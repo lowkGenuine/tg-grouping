@@ -38,26 +38,27 @@
              case let .GroupReferenceEntry(groupReferenceEntry):
 --- a/submodules/ChatListUI/Sources/Node/ChatListNode.swift
 +++ b/submodules/ChatListUI/Sources/Node/ChatListNode.swift
-@@ -109,4 +109,5 @@ public final class ChatListNodeInteraction {
+@@ -109,4 +109,6 @@ public final class ChatListNodeInteraction {
      let messageSelected: (EnginePeer, Int64?, EngineMessage, ChatListNodeEntryPromoInfo?) -> Void
      let groupSelected: (EngineChatList.Group) -> Void
 +    var chatGroupingSelected: ((ChatGroupingEntry) -> Void)?
++    var pendingChatGroupingCreation: UUID?
      let addContact: (String) -> Void
      let setPeerIdWithRevealedOptions: (EnginePeer.Id?, EnginePeer.Id?) -> Void
-@@ -332,4 +333,5 @@ public struct ChatListNodeState: Equatable {
+@@ -332,4 +334,5 @@ public struct ChatListNodeState: Equatable {
      public var selectedThreadIds: Set<Int64>
      public var archiveStoryState: StoryState?
 +    var chatGroupingRevision = 0
      
      public init(
-@@ -369,5 +371,5 @@ public struct ChatListNodeState: Equatable {
+@@ -369,5 +372,5 @@ public struct ChatListNodeState: Equatable {
              return false
          }
 -        if lhs.editing != rhs.editing {
 +        if lhs.editing != rhs.editing || lhs.chatGroupingRevision != rhs.chatGroupingRevision {
              return false
          }
-@@ -562,5 +564,6 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
+@@ -562,5 +565,6 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                          enabledContextActions: .auto,
                          hiddenOffset: threadInfo?.isHidden == true && !revealed,
 -                        interaction: nodeInteraction
@@ -65,14 +66,14 @@
 +                        isChatGroupMember: peerEntry.isChatGroupMember
                      ), directionHint: entry.directionHint)
                  case let .peers(filter, isSelecting, _, _, filters, displayAutoremoveTimeout, displayPresence):
-@@ -794,4 +797,6 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
+@@ -794,4 +798,6 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
          case let .HoleEntry(_, theme):
              return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListHoleItem(theme: theme), directionHint: entry.directionHint)
 +        case let .ChatGroupEntry(group):
 +            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: chatGroupingListItem(group, context: context, location: location, interaction: nodeInteraction), directionHint: entry.directionHint)
          case let .GroupReferenceEntry(groupReferenceEntry):
              return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListItem(
-@@ -937,5 +942,6 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
+@@ -937,5 +943,6 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                              enabledContextActions: .auto,
                              hiddenOffset: threadInfo?.isHidden == true && !revealed,
 -                            interaction: nodeInteraction
@@ -80,27 +81,30 @@
 +                            isChatGroupMember: peerEntry.isChatGroupMember
                      ), directionHint: entry.directionHint)
                      case let .peers(filter, isSelecting, _, _, filters, displayAutoremoveTimeout, displayPresence):
-@@ -1119,4 +1125,6 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
+@@ -1119,4 +1126,6 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
              case let .HoleEntry(_, theme):
                  return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListHoleItem(theme: theme), directionHint: entry.directionHint)
 +            case let .ChatGroupEntry(group):
 +                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: chatGroupingListItem(group, context: context, location: location, interaction: nodeInteraction), directionHint: entry.directionHint)
              case let .GroupReferenceEntry(groupReferenceEntry):
                  return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListItem(
-@@ -1319,5 +1327,5 @@ public func chatListNodeEmptyState(entries: [ChatListNodeEntry], isLoading viewI
+@@ -1319,5 +1328,5 @@ public func chatListNodeEmptyState(entries: [ChatListNodeEntry], isLoading viewI
          loop: for entry in entries {
              switch entry {
 -            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
 +            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry, .ChatGroupEntry:
                  if case .GroupReferenceEntry = entry {
                      hasArchive = true
-@@ -1406,4 +1414,14 @@ public final class ChatListNode: ListViewImpl {
+@@ -1406,4 +1415,17 @@ public final class ChatListNode: ListViewImpl {
      
      private let viewProcessingQueue = Queue()
 +    let chatGrouping: ChatGroupingStore?
 +    var editChatGrouping: ((ChatGroupingGroup) -> Void)?
 +
-+    func refreshChatGrouping() {
++    func refreshChatGrouping(createdGroupId: UUID? = nil) {
++        if let createdGroupId, !UIAccessibility.isReduceMotionEnabled {
++            self.interaction?.pendingChatGroupingCreation = createdGroupId
++        }
 +        self.updateState { state in
 +            var state = state
 +            state.chatGroupingRevision &+= 1
@@ -109,14 +113,14 @@
 +    }
      private var chatListView: ChatListNodeView?
      public var entriesCount: Int {
-@@ -1418,5 +1436,5 @@ public final class ChatListNode: ListViewImpl {
+@@ -1418,5 +1440,5 @@ public final class ChatListNode: ListViewImpl {
              return chatListView.filteredEntries.compactMap { item -> EnginePeer.Id? in
                  switch item.stableId {
 -                case .Header, .Hole, .SideListAllThreads:
 +                case .Header, .Hole, .SideListAllThreads, .chatGroup:
                      return nil
                  case let .PeerId(value):
-@@ -1594,4 +1612,9 @@ public final class ChatListNode: ListViewImpl {
+@@ -1594,4 +1616,9 @@ public final class ChatListNode: ListViewImpl {
          self.fillPreloadItems = fillPreloadItems
          self.mode = mode
 +        if case .chatList = mode, case .chatList(.root) = location, chatListFilter == nil, !previewing, !isInlineMode, !isSideList {
@@ -126,13 +130,13 @@
 +        }
          self.animationCache = animationCache
          self.animationRenderer = animationRenderer
-@@ -2126,4 +2149,5 @@ public final class ChatListNode: ListViewImpl {
+@@ -2126,4 +2153,5 @@ public final class ChatListNode: ListViewImpl {
          
          let viewProcessingQueue = self.viewProcessingQueue
 +        let chatGrouping = self.chatGrouping
          
          let shouldLoadCanMessagePeer: Bool
-@@ -2719,4 +2743,7 @@ public final class ChatListNode: ListViewImpl {
+@@ -2719,4 +2747,7 @@ public final class ChatListNode: ListViewImpl {
              }
              
 +            if filter == nil, let chatGrouping, !isLoading {
@@ -140,7 +144,7 @@
 +            }
              let processedView = ChatListNodeView(originalList: update.list, filteredEntries: entries, isLoading: isLoading, filter: filter)
              let previousView = previousView.swap(processedView)
-@@ -2849,4 +2876,7 @@ public final class ChatListNode: ListViewImpl {
+@@ -2849,4 +2880,7 @@ public final class ChatListNode: ListViewImpl {
                      disableAnimations = false
                  }
 +                if previousState.chatGroupingRevision != state.chatGroupingRevision {
@@ -148,7 +152,7 @@
 +                }
                  if previousState.selectedAdditionalCategoryIds != state.selectedAdditionalCategoryIds {
                      disableAnimations = false
-@@ -2983,4 +3013,15 @@ public final class ChatListNode: ListViewImpl {
+@@ -2983,4 +3017,15 @@ public final class ChatListNode: ListViewImpl {
          }
          
 +        nodeInteraction.chatGroupingSelected = { [weak self] entry in
@@ -164,7 +168,22 @@
 +        }
          self.interaction = nodeInteraction
          
-@@ -3765,5 +3806,5 @@ public final class ChatListNode: ListViewImpl {
+@@ -3619,4 +3664,14 @@ public final class ChatListNode: ListViewImpl {
+                 if let strongSelf = self {
+                     strongSelf.chatListView = transition.chatListView
++                    if let groupId = strongSelf.interaction?.pendingChatGroupingCreation,
++                       transition.chatListView.filteredEntries.contains(where: {
++                           if case let .ChatGroupEntry(entry) = $0 {
++                               return entry.group.id == groupId
++                           }
++                           return false
++                       }) {
++                        // The first transaction containing this group has applied, even if its row was offscreen.
++                        strongSelf.interaction?.pendingChatGroupingCreation = nil
++                    }
+                     
+                     if strongSelf.fillPreloadItems {
+@@ -3765,5 +3820,5 @@ public final class ChatListNode: ListViewImpl {
                          loop: for entry in transition.chatListView.filteredEntries {
                              switch entry {
 -                            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
@@ -315,17 +334,22 @@
 +                    if last && (item.interaction.isSideListMode || item.chatListLocation == .chatList(groupId: .root)) {
                          strongSelf.separatorNode.isHidden = true
                      }
-@@ -6348,6 +6372,54 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+@@ -6348,6 +6372,61 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
      }
      
 +    private func updateGroupingAvatars(item: ChatListItem, frame: CGRect, transition: ContainedViewLayoutTransition, animated: Bool, synchronousLoads: Bool) {
 +        let peers = item.chatGrouping?.previewPeers.compactMap { $0.peer.chatOrMonoforumMainPeer } ?? []
-+        guard !peers.isEmpty else {
++        guard let groupId = item.chatGrouping?.group.id, !peers.isEmpty else {
 +            self.groupingAvatars?.rows.forEach { $0.removeFromSupernode() }
 +            self.groupingAvatars = nil
 +            return
 +        }
 +
++        let animateCreation = item.interaction.pendingChatGroupingCreation == groupId
++        if animateCreation {
++            item.interaction.pendingChatGroupingCreation = nil
++        }
++        let avatarStagger = animateCreation ? 0.11 : 0.0
 +        let slotSize = min(frame.width, frame.height)
 +        let firstRowCount = peers.count <= 2 ? 1 : 2
 +        let rows = peers.count == 1 ? [peers] : [Array(peers.prefix(firstRowCount)), Array(peers.dropFirst(firstRowCount))]
@@ -355,8 +379,10 @@
 +                itemSize: CGSize(width: diameter, height: diameter),
 +                customSpacing: overlap,
 +                font: Font.semibold(floor(diameter * 0.33)),
-+                animated: animated,
-+                synchronousLoad: synchronousLoads
++                animated: animated || animateCreation,
++                synchronousLoad: synchronousLoads,
++                insertionDelay: avatarStagger * Double(1 + index * firstRowCount),
++                insertionStagger: avatarStagger
 +            )
 +            let x = peers.count == 2
 +                ? (index == 0 ? 0.0 : frame.width - size.width)
@@ -371,7 +397,7 @@
 +        guard let item = self.item, item.chatGrouping == nil, case .groupReference = item.content else {
              return
          }
-@@ -6359,5 +6431,5 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+@@ -6359,5 +6438,5 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
          
          if let item = self.item {
 -            if case .groupReference = item.content {
@@ -501,7 +527,7 @@
 +            }
              var joined = false
              if case let .peer(peerData) = item.content, let message = peerData.messages.first {
-@@ -5013,7 +5020,123 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+@@ -5013,7 +5020,125 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
      }
      
 +    private func presentChatGroupingPicker(peerIds: Set<EnginePeer.Id>) {
@@ -516,8 +542,10 @@
 +                return
 +            }
 +            self.present(chatGroupingNameAlert(context: self.context, updatedPresentationData: self.updatedPresentationData, currentTitle: nil, apply: { [weak self, weak node] title in
-+                store.add(peerIds, to: nil, title: title)
-+                node?.refreshChatGrouping()
++                guard let groupId = store.add(peerIds, to: nil, title: title) else {
++                    return
++                }
++                node?.refreshChatGrouping(createdGroupId: groupId)
 +                self?.donePressed()
 +            }), in: .window(.root))
 +        }
@@ -625,7 +653,7 @@
 +        }
          if case .left = action {
              let signal: Signal<Never, NoError>
-@@ -7593,5 +7716,11 @@ private final class ChatListLocationContext {
+@@ -7593,5 +7718,11 @@ private final class ChatListLocationContext {
                          }
                      }
 -                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil)
@@ -674,3 +702,24 @@
 +
  "PasscodeSettings.PasscodeOptions" = "Passcode Options";
  "PasscodeSettings.DoNotMatch" = "Passcodes don't match. Please try again.";
+--- a/submodules/AnimatedAvatarSetNode/Sources/AnimatedAvatarSetNode.swift
++++ b/submodules/AnimatedAvatarSetNode/Sources/AnimatedAvatarSetNode.swift
+@@ -225,4 +225,8 @@ public final class AnimatedAvatarSetNode: ASDisplayNode {
+     
+     public func update(context: AccountContext, content: AnimatedAvatarSetContext.Content, itemSize: CGSize = CGSize(width: 30.0, height: 30.0), customSpacing: CGFloat? = nil, font: UIFont? = nil, animated: Bool, synchronousLoad: Bool) -> CGSize {
++        return self.update(context: context, content: content, itemSize: itemSize, customSpacing: customSpacing, font: font, animated: animated, synchronousLoad: synchronousLoad, insertionDelay: 0.0, insertionStagger: 0.0)
++    }
++
++    public func update(context: AccountContext, content: AnimatedAvatarSetContext.Content, itemSize: CGSize, customSpacing: CGFloat?, font: UIFont?, animated: Bool, synchronousLoad: Bool, insertionDelay: Double, insertionStagger: Double) -> CGSize {
+         var contentWidth: CGFloat = 0.0
+         let contentHeight: CGFloat = itemSize.height
+@@ -263,6 +267,7 @@ public final class AnimatedAvatarSetNode: ASDisplayNode {
+                 itemNode.frame = itemFrame
+                 if animated {
+-                    itemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+-                    itemNode.layer.animateSpring(from: 0.1 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.5)
++                    let delay = insertionDelay + Double(i) * insertionStagger
++                    itemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2, delay: delay)
++                    itemNode.layer.animateSpring(from: 0.1 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.5, delay: delay)
+                 }
+             }
