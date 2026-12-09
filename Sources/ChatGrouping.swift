@@ -163,6 +163,10 @@ final class ChatGroupingStore {
                 presentationData: last.presentationData,
                 isExpanded: self.expanded.contains(group.id),
                 isEditing: last.editing,
+                previewPeers: members.suffix(4).reversed().map {
+                    EngineChatList.GroupItem.Item(peer: $0.peer, isUnread: $0.readState?.isUnread ?? false)
+                },
+                latestMessage: last.messages.first,
                 unreadCount: members.reduce(0) { $0 + Int($1.readState?.count ?? 0) }
             )))
         }
@@ -188,10 +192,14 @@ public struct ChatGroupingEntry: Equatable {
     var presentationData: ChatListPresentationData
     var isExpanded: Bool
     var isEditing: Bool
+    var previewPeers: [EngineChatList.GroupItem.Item]
+    var latestMessage: EngineMessage?
     var unreadCount: Int
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         return lhs.group == rhs.group && lhs.index == rhs.index && lhs.presentationData === rhs.presentationData
             && lhs.isExpanded == rhs.isExpanded && lhs.isEditing == rhs.isEditing && lhs.unreadCount == rhs.unreadCount
+            && lhs.previewPeers == rhs.previewPeers
+            && lhs.latestMessage == rhs.latestMessage
     }
 }

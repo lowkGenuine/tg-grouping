@@ -14,7 +14,7 @@ def command(*args, capture=False, env=None):
     return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE if capture else None, env=env).stdout
 
 
-def wait_for(predicate, name, timeout=16):
+def wait_for(predicate, name, timeout=45):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         value = predicate()
@@ -80,10 +80,18 @@ class Demo:
     def wait(self, label, **kwargs):
         return wait_for(lambda: self.find(label, **kwargs), label)
 
-    def tap(self, label, *, id=None, **kwargs):
+    def tap(self, label, *, id=None, hold=0.05, **kwargs):
         x, y = self.wait(label, **kwargs)
-        event = {"id": id or label, "time": time.monotonic() - self.start, "x": x, "y": y, "type": "tap"}
-        command("axe", "tap", "-x", str(round(x)), "-y", str(round(y)), "--udid", self.simulator)
+        self.tap_at(x, y, id=id or label, hold=hold)
+
+    def tap_at(self, x, y, *, id, hold=0.05):
+        event = {"id": id, "time": time.monotonic() - self.start, "x": x, "y": y, "type": "tap"}
+        command(
+            "baguette", "tap", "--udid", self.simulator,
+            "--x", str(round(x)), "--y", str(round(y)),
+            "--width", str(self.bounds[0]), "--height", str(self.bounds[1]),
+            "--duration", str(hold),
+        )
         self.events.append(event)
         time.sleep(0.26)
 
@@ -108,11 +116,13 @@ class Demo:
         for index, name in enumerate(members, start=1):
             self.tap(name, id=f"create.select_{index}", starts=True)
         self.tap("Group", id="create.group", region="bottom")
-        self.tap("New Group", id="create.new")
         time.sleep(0.5)
         self.type_name("Studio", "Studio")
         self.tap("Done", id="create.save", region="dialog")
         self.wait("Studio", starts=True)
+        if self.find("Done", region="top") is not None:
+            self.tap("Done", id="create.exit_edit", region="top")
+        self.wait("Edit", region="top")
         wait_for(
             lambda: all(self.find(name, starts=True) is None for name in members),
             "both chats hidden inside the collapsed group",
@@ -120,12 +130,22 @@ class Demo:
         self.checkpoint("01-collapsed")
         time.sleep(0.65)
 
+        self.tap("Studio", id="menu.open", starts=True, hold=0.7)
+        self.wait("Rename Group")
+        self.checkpoint("02-group-menu")
+        time.sleep(0.8)
+        self.tap_at(self.bounds[0] / 2, 80, id="menu.dismiss")
+        wait_for(
+            lambda: self.find("Rename Group") is None and self.find("Studio", starts=True),
+            "the chat list after dismissing the group menu",
+        )
+
         self.tap("Studio", id="expand", starts=True)
         group_y = self.wait("Studio", starts=True)[1]
         for name in members:
             if self.wait(name, starts=True)[1] <= group_y:
                 raise RuntimeError(f"{name} is not below the expanded group")
-        self.checkpoint("02-expanded")
+        self.checkpoint("03-expanded")
         time.sleep(1.35)
 
     def record(self):
@@ -153,7 +173,6 @@ class Demo:
             return self.find("Amelia Stone", starts=True)
 
         wait_for(chats_are_ready, "the native Chats screen", timeout=120)
-        self.simctl("status_bar", self.simulator, "override", "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "unplugged", "--batteryLevel", "100")
         raw = self.run / "native-capture.mp4"
         log_path = self.run / "recorder.log"
         with log_path.open("w", encoding="utf-8") as log:
@@ -167,13 +186,11 @@ class Demo:
                 time.sleep(0.6)
                 self.scene()
                 self.end = time.monotonic() - self.start
-                self.simctl("status_bar", self.simulator, "override", "--time", "9:42")
                 time.sleep(0.4)
             finally:
                 if recorder.poll() is None:
                     recorder.send_signal(signal.SIGINT)
                     recorder.wait(timeout=20)
-                self.simctl("status_bar", self.simulator, "clear")
                 (self.run / "last-ax-tree.json").write_text(json.dumps(self.last_tree, indent=2), encoding="utf-8")
                 (self.run / "checkpoints.json").write_text(json.dumps(self.checkpoints, indent=2), encoding="utf-8")
                 self.save_events()

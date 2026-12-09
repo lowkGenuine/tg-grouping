@@ -64,6 +64,7 @@ def install(checkout: Path) -> None:
     install_context_behaviours(context / "HarnessAccountContext+Generated.swift", "AccountContext", {
         # The chat list prepares a greeting sticker when its display node loads.
         "prefetchManager": "nil",
+        "isFrozen": "false",
     })
     configure_offline_chat_list(checkout)
 

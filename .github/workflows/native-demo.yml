@@ -120,7 +120,7 @@ jobs:
           python-version: '3.12'
       - name: Prepare simulator and recording tools
         run: |
-          brew install cameroncooke/axe/axe
+          brew install cameroncooke/axe/axe tddworks/tap/baguette
           command -v ffmpeg >/dev/null || brew install ffmpeg
           python3 -m pip install -r showtime/requirements.txt
           python3 showtime/scripts/showtime_doctor.py --record --axe "$(command -v axe)"
@@ -129,6 +129,7 @@ jobs:
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl boot "$simulator"
           xcrun simctl bootstatus "$simulator" -b
+          baguette heal --udid "$simulator"
       - name: Record and render with Showtime
         env:
           PREVIOUS_BUILD_RUN_ID: ${{ inputs.build_run_id }}
