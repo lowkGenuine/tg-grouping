@@ -82,6 +82,16 @@ def install(checkout: Path, harness: bool) -> None:
         "    init(accountManager: AccountManager<TelegramAccountManagerTypes>, inForeground:",
         "    public init(accountManager: AccountManager<TelegramAccountManagerTypes>, inForeground:",
     )
+    # The app normally has AccountContextImpl. The offline fixture has the same
+    # AccountContext protocol and no account phone number or country inventory.
+    history = checkout / "submodules/TelegramUI/Sources/ChatHistoryListNode.swift"
+    for property_name in ("availableReactions", "availableMessageEffects"):
+        replace(history, f"(context as! AccountContextImpl).{property_name}", f"context.{property_name}")
+    replace(
+        history,
+        "(context as! AccountContextImpl).countriesConfiguration",
+        "((context as? AccountContextImpl)?.countriesConfiguration ?? .single(CountriesConfiguration(countries: [])))",
+    )
     shutil.copytree(ROOT / "Harness", package / "NotificationPreviewHarness", ignore=shutil.ignore_patterns("BUILD"))
     with (package / "BUILD").open("a", encoding="utf-8") as build:
         build.write("\n\n" + (ROOT / "Harness/BUILD").read_text(encoding="utf-8"))

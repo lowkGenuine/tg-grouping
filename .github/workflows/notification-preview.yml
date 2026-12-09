@@ -59,6 +59,11 @@ jobs:
           echo "DEMO_SIMULATOR=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install frame-analysis dependency
+        run: python3 -m pip install Pillow==11.3.0
       - name: Record and inspect frames
         run: |
           stage="$(mktemp -d)"
