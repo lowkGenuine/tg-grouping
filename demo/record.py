@@ -137,9 +137,22 @@ class Demo:
         self.simctl("install", self.simulator, str(self.app))
         bundle = "org.telegram.ChatGroupingHarness"
         env = os.environ | {"SIMCTL_CHILD_DYLD_INSERT_LIBRARIES": str(driver)}
-        self.simctl("launch", self.simulator, bundle, "-AppleLanguages", "(en)", "-AppleLocale", "en_US", env=env)
+        stdout = self.run / "app-stdout.log"
+        stderr = self.run / "app-stderr.log"
+        self.simctl(
+            "launch", f"--stdout={stdout}", f"--stderr={stderr}", self.simulator,
+            bundle, "-AppleLanguages", "(en)", "-AppleLocale", "en_US", env=env,
+        )
         self.tmp = Path(self.simctl("get_app_container", self.simulator, bundle, "data", capture=True).strip()) / "tmp"
-        self.wait("Amelia Stone", starts=True)
+
+        def chats_are_ready():
+            if stderr.exists():
+                for line in stderr.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if "Fatal error:" in line:
+                        raise RuntimeError(line)
+            return self.find("Amelia Stone", starts=True)
+
+        wait_for(chats_are_ready, "the native Chats screen", timeout=120)
         self.simctl("status_bar", self.simulator, "override", "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "unplugged", "--batteryLevel", "100")
         raw = self.run / "native-capture.mp4"
         log_path = self.run / "recorder.log"

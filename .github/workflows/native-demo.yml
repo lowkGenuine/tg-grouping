@@ -85,8 +85,17 @@ jobs:
           path: ${{ runner.temp }}/native-build/build.log
           if-no-files-found: ignore
           retention-days: 7
-      - name: Save Bazel cache
+      - name: Stop Bazel before saving the cache
+        id: stop-bazel
         if: ${{ !cancelled() && inputs.build_run_id == '' && steps.bazel-cache.outputs.cache-primary-key != '' }}
+        working-directory: telegram-ios
+        run: |
+          bazel=(build-input/bazel-*-darwin-arm64)
+          if [[ -x "${bazel[0]}" ]]; then
+            "${bazel[0]}" shutdown
+          fi
+      - name: Save Bazel cache
+        if: ${{ !cancelled() && steps.stop-bazel.conclusion == 'success' }}
         uses: actions/cache/save@v5
         continue-on-error: true
         with:
@@ -139,8 +148,14 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/chat-grouping"
           xcrun simctl io "$DEMO_SIMULATOR" screenshot "$RUNNER_TEMP/chat-grouping/failure.png" || true
-          xcrun simctl spawn "$DEMO_SIMULATOR" log show --last 3m \
-            --predicate 'process == "ChatGroupingHarness"' > "$RUNNER_TEMP/chat-grouping/simulator.log" || true
+          xcrun simctl spawn "$DEMO_SIMULATOR" log show --last 6m \
+            --predicate 'process == "ChatGroupingHarness" OR eventMessage CONTAINS[c] "org.telegram.ChatGroupingHarness"' > "$RUNNER_TEMP/chat-grouping/simulator.log" || true
+          for directory in "$HOME/Library/Logs/DiagnosticReports" \
+            "$HOME/Library/Developer/CoreSimulator/Devices/$DEMO_SIMULATOR/data/Library/Logs/CrashReporter"; do
+            if [[ -d "$directory" ]]; then
+              find "$directory" -type f -name 'ChatGroupingHarness*.ips' -exec cp {} "$RUNNER_TEMP/chat-grouping/" \;
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -150,4 +165,5 @@ jobs:
             ${{ runner.temp }}/chat-grouping/*.json
             ${{ runner.temp }}/chat-grouping/*.png
             ${{ runner.temp }}/chat-grouping/*.log
+            ${{ runner.temp }}/chat-grouping/*.ips
           if-no-files-found: ignore

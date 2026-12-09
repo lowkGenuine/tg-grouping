@@ -75,7 +75,14 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
             (context.sharedContext as? HarnessSharedAccountContext)?.demoWindow = displayWindow
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             let navigation = NavigationController(mode: .automaticMasterDetail, theme: NavigationControllerTheme(presentationTheme: presentationData.theme))
-            let chats = ChatListControllerImpl(context: context, location: .chatList(groupId: .root), controlsHistoryPreload: false, hideNetworkActivityStatus: true, enableDebugActions: false)
+            let chats = ChatListControllerImpl(
+                context: context,
+                location: .chatList(groupId: .root),
+                controlsHistoryPreload: false,
+                hideNetworkActivityStatus: true,
+                enableDebugActions: false,
+                enableGlobalControlPanels: false
+            )
             let tabs = TabBarControllerImpl(theme: presentationData.theme, strings: presentationData.strings)
             tabs.navigationPresentation = .master
             tabs.setControllers([chats], selectedIndex: 0)
