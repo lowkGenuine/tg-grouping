@@ -5,6 +5,7 @@ swift_library(
     deps = [
         ":HarnessAppContext",
         "//submodules/AccountContext",
+        "//submodules/AppBundle",
         "//submodules/ChatListUI",
         "//submodules/Display",
         "//submodules/Postbox",

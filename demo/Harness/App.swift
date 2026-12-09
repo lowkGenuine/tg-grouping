@@ -1,4 +1,5 @@
 import UIKit
+import AppBundle
 import ChatListUI
 import Display
 import HarnessAppContext
@@ -35,6 +36,25 @@ private final class DemoStatusBarHost: StatusBarHost {
     var isApplicationInForeground: Bool { self.scene?.activationState != .background }
 }
 
+private final class DemoInactiveTab: ViewController {
+    private let inactiveReady = Promise<Bool>()
+
+    // Keep Chats selected while showing the original Telegram tab bar.
+    override var ready: Promise<Bool> { self.inactiveReady }
+
+    init(title: String, iconName: String) {
+        super.init(navigationBarPresentationData: nil)
+        let icon = UIImage(bundleImageName: iconName)
+        self.tabBarItem.title = title
+        self.tabBarItem.image = icon
+        self.tabBarItem.selectedImage = icon
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("DemoInactiveTab must be created programmatically")
+    }
+}
+
 @objc(SceneDelegate)
 public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
     public var window: UIWindow?
@@ -62,9 +82,14 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
         TempBox.initializeShared(basePath: NSTemporaryDirectory(), processType: "chat-grouping", launchSpecificId: Int64.random(in: 1 ... Int64.max))
         let load = HarnessAccount.make()
         |> mapToSignal { harness in
-            return harness.account.postbox.transaction { transaction -> HarnessAccount in
+            return harness.account.postbox.transaction { transaction in
                 DemoChats.seed(transaction, ownPeerId: harness.account.peerId)
-                return harness
+            }
+            |> mapToSignal { _ in
+                return TelegramEngine(account: harness.account).peers.updateChatListFiltersInteractively { _ in
+                    return [.allChats, DemoChats.workFolder]
+                }
+                |> map { _ in harness }
             }
         }
         self.accountLoad = (load |> deliverOnMainQueue).start(next: { [weak self, weak displayWindow] harness in
@@ -85,7 +110,11 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
             )
             let tabs = TabBarControllerImpl(theme: presentationData.theme, strings: presentationData.strings)
             tabs.navigationPresentation = .master
-            tabs.setControllers([chats], selectedIndex: 0)
+            let strings = presentationData.strings
+            let contacts = DemoInactiveTab(title: strings.Contacts_Title, iconName: "Chat List/Tabs/IconContacts")
+            let calls = DemoInactiveTab(title: strings.Calls_TabTitle, iconName: "Chat List/Tabs/IconCalls")
+            let settings = DemoInactiveTab(title: strings.Settings_Title, iconName: "Chat List/Tabs/IconSettings")
+            tabs.setControllers([contacts, calls, chats, settings], selectedIndex: 2)
             navigation.setViewControllers([tabs], animated: false)
             displayWindow.viewController = navigation
             self.listenForDemoMessages(harness.account)
@@ -117,7 +146,41 @@ private enum DemoChats {
         return PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(id))
     }
 
+    static var workFolder: ChatListFilter {
+        var includePeers = ChatListFilterIncludePeers()
+        let workChatIds: [Int64] = [101, 102, 103]
+        for id in workChatIds {
+            _ = includePeers.addPeer(self.peerId(id))
+        }
+        return .filter(
+            id: 2,
+            title: ChatFolderTitle(text: "Work", entities: [], enableAnimations: true),
+            emoticon: nil,
+            data: ChatListFilterData(
+                isShared: false,
+                hasSharedLinks: false,
+                categories: [],
+                excludeMuted: false,
+                excludeRead: false,
+                excludeArchived: true,
+                includePeers: includePeers,
+                excludePeers: [],
+                color: nil
+            )
+        )
+    }
+
     static func seed(_ transaction: Transaction, ownPeerId: PeerId) {
+        transaction.updatePreferencesEntry(key: PreferencesKeys.appConfiguration, { entry in
+            var configuration = entry?.get(AppConfiguration.self) ?? .defaultValue
+            var data: [String: JSON] = [:]
+            if case let .dictionary(values)? = configuration.data {
+                data = values
+            }
+            data["stories_posting"] = .string("enabled")
+            configuration.data = .dictionary(data)
+            return PreferencesEntry(configuration)
+        })
         for group in [PeerGroupId.root, .group(1)] {
             for hole in transaction.allChatListHoles(groupId: group) {
                 transaction.replaceChatListHole(groupId: group, index: hole.index, hole: nil)
@@ -129,7 +192,10 @@ private enum DemoChats {
             (102, "Leo", "Martin", "The first draft is ready"),
             (103, "Nina", "Park", "I will send the references"),
             (104, "Max", "Diaz", "That timing works for me"),
-            (105, "Iris", "Shaw", "Thanks for the update")
+            (105, "Iris", "Shaw", "Thanks for the update. I’ll share it before the end of the day."),
+            (106, "Evan", "Reed", "The files are ready whenever you have time to take a look."),
+            (107, "Sofia", "Bell", "I moved tomorrow’s meeting to the afternoon."),
+            (108, "Noah", "Kim", "I added the address and the details to the invite.")
         ]
         let now = Int32(Date().timeIntervalSince1970)
         for (index, chat) in chats.enumerated() {

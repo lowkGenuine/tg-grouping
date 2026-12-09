@@ -153,7 +153,6 @@ class Demo:
             return self.find("Amelia Stone", starts=True)
 
         wait_for(chats_are_ready, "the native Chats screen", timeout=120)
-        self.simctl("status_bar", self.simulator, "override", "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "unplugged", "--batteryLevel", "100")
         raw = self.run / "native-capture.mp4"
         log_path = self.run / "recorder.log"
         with log_path.open("w", encoding="utf-8") as log:
@@ -167,13 +166,11 @@ class Demo:
                 time.sleep(0.6)
                 self.scene()
                 self.end = time.monotonic() - self.start
-                self.simctl("status_bar", self.simulator, "override", "--time", "9:42")
                 time.sleep(0.4)
             finally:
                 if recorder.poll() is None:
                     recorder.send_signal(signal.SIGINT)
                     recorder.wait(timeout=20)
-                self.simctl("status_bar", self.simulator, "clear")
                 (self.run / "last-ax-tree.json").write_text(json.dumps(self.last_tree, indent=2), encoding="utf-8")
                 (self.run / "checkpoints.json").write_text(json.dumps(self.checkpoints, indent=2), encoding="utf-8")
                 self.save_events()
