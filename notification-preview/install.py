@@ -23,6 +23,7 @@ SHARED_CONTEXT = {
     "immediateHasOngoingCall": "return false",
     "deviceContactPhoneNumbers": "return Promise(Set<String>())",
     "currentMediaInputSettings": "return Atomic(value: .defaultSettings)",
+    "currentInAppNotificationSettings": "return Atomic(value: .defaultSettings)",
     "contactDataManager": "return nil",
     "peerHasInfoController": "return true",
 }
@@ -81,6 +82,22 @@ def install(checkout: Path, harness: bool) -> None:
         checkout / "submodules/TelegramUI/Sources/MediaManager.swift",
         "    init(accountManager: AccountManager<TelegramAccountManagerTypes>, inForeground:",
         "    public init(accountManager: AccountManager<TelegramAccountManagerTypes>, inForeground:",
+    )
+    # Same offline chat-list setup as the repository's chat-screen-reference capture.
+    chat_list = checkout / "submodules/ChatListUI/Sources/ChatListController.swift"
+    replace(
+        chat_list,
+        "enableDebugActions: Bool, isSideList: Bool = false) {",
+        "enableDebugActions: Bool, isSideList: Bool = false, enableGlobalControlPanels: Bool = true) {",
+    )
+    replace(
+        chat_list,
+        "            mediaPlayback: true,\n            liveLocationMode: .all,\n"
+        "            groupCalls: groupCallPanelSource,\n            chatListNotices: chatListNotices",
+        "            mediaPlayback: enableGlobalControlPanels,\n"
+        "            liveLocationMode: enableGlobalControlPanels ? .all : nil,\n"
+        "            groupCalls: enableGlobalControlPanels ? groupCallPanelSource : nil,\n"
+        "            chatListNotices: enableGlobalControlPanels && chatListNotices",
     )
     # The app normally has AccountContextImpl. The offline fixture has the same
     # AccountContext protocol and no account phone number or country inventory.

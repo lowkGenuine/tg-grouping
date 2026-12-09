@@ -3,6 +3,7 @@ swift_library(
     srcs = ["NotificationPreviewHarness/App.swift"],
     deps = [
         ":HarnessAppContext",
+        "//submodules/AccountContext",
         "//submodules/ChatListUI",
         "//submodules/ContextUI",
         "//submodules/Display",
