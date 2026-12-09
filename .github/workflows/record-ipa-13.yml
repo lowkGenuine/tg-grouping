@@ -1,0 +1,89 @@
+name: Record the working chat list from run 13
+
+on:
+  push:
+    branches: [short-chat-grouping-demo]
+    paths:
+      - '.github/workflows/record-ipa-13.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  record:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download compiled simulator app
+        uses: actions/download-artifact@v4
+        with:
+          name: chat-grouping-app
+          path: ${{ runner.temp }}/chat-grouping-app
+          github-token: ${{ github.token }}
+          run-id: '48196799049'
+      - uses: actions/checkout@v4
+        with:
+          repository: mishanaer/showtime
+          ref: 0fde55cfbe3388f92a5863e7d0392ac53a34d9ef
+          path: showtime
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare simulator and recording tools
+        run: |
+          brew install cameroncooke/axe/axe
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          python3 -m pip install -r showtime/requirements.txt
+          python3 showtime/scripts/showtime_doctor.py --record --axe "$(command -v axe)"
+          simulator="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(device["udid"] for _,devices in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) for device in devices if device["name"] == "iPhone 18 Pro"))')"
+          echo "DEMO_SIMULATOR=$simulator" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          xcrun simctl boot "$simulator"
+          xcrun simctl bootstatus "$simulator" -b
+      - name: Record and render with Showtime
+        run: |
+          stage="$(mktemp -d)"
+          unzip -q "$RUNNER_TEMP/chat-grouping-app/ChatGroupingHarness.ipa" -d "$stage"
+          python3 - <<'PY'
+          from pathlib import Path
+          recorder = Path('demo/record.py')
+          lines = recorder.read_text().splitlines(keepends=True)
+          filtered = [line for line in lines if 'self.simctl("status_bar",' not in line]
+          if len(lines) - len(filtered) != 3:
+              raise SystemExit('The recorder status-bar setup changed')
+          source = ''.join(filtered)
+          compile(source, str(recorder), 'exec')
+          recorder.write_text(source)
+          PY
+          python3 demo/record.py --simulator "$DEMO_SIMULATOR" \
+            --app "$stage/Payload/ChatGroupingHarness.app" \
+            --showtime showtime --output "$RUNNER_TEMP/chat-grouping"
+      - name: Collect simulator diagnostics
+        if: failure() && env.DEMO_SIMULATOR != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/chat-grouping"
+          xcrun simctl io "$DEMO_SIMULATOR" screenshot "$RUNNER_TEMP/chat-grouping/failure.png" || true
+          xcrun simctl spawn "$DEMO_SIMULATOR" log show --last 6m \
+            --predicate 'process == "ChatGroupingHarness" OR eventMessage CONTAINS[c] "org.telegram.ChatGroupingHarness"' > "$RUNNER_TEMP/chat-grouping/simulator.log" || true
+          for directory in "$HOME/Library/Logs/DiagnosticReports" \
+            "$HOME/Library/Developer/CoreSimulator/Devices/$DEMO_SIMULATOR/data/Library/Logs/CrashReporter"; do
+            if [[ -d "$directory" ]]; then
+              find "$directory" -type f -name 'ChatGroupingHarness*.ips' -exec cp {} "$RUNNER_TEMP/chat-grouping/" \;
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chat-grouping-simulator
+          path: |
+            ${{ runner.temp }}/chat-grouping/*.mp4
+            ${{ runner.temp }}/chat-grouping/*.json
+            ${{ runner.temp }}/chat-grouping/*.png
+            ${{ runner.temp }}/chat-grouping/*.log
+            ${{ runner.temp }}/chat-grouping/*.ips
+          if-no-files-found: ignore
