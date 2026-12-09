@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 180
     env:
       DEMO_APP: NotificationPreviewHarness
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      BAZEL_CACHE_PREFIX: notification-preview-arm64-526846c6-xcode27.1-
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,10 +36,11 @@ jobs:
           persist-credentials: false
       - name: Apply notification preview and install the offline harness
         run: python3 notification-preview/install.py telegram-ios --harness
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/notification-bazel-cache
-          key: notification-preview-${{ runner.arch }}-526846c6-v1
+          key: ${{ env.BAZEL_CACHE_PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ env.BAZEL_CACHE_PREFIX }}
       - name: Build Telegram's simulator target
         working-directory: telegram-ios
         run: |
@@ -50,11 +53,23 @@ jobs:
             --configuration debug_sim_arm64 --buildNumber "$GITHUB_RUN_NUMBER" \
             --target "//Tests/ComposerHarness:$DEMO_APP" \
             2>&1 | tee "$RUNNER_TEMP/notification-preview/build.log"
+      - name: Stop Bazel before saving compiled outputs
+        if: ${{ !cancelled() }}
+        working-directory: telegram-ios
+        run: |
+          bazel=(build-input/bazel-*-darwin-arm64)
+          if [[ -x "${bazel[0]}" ]]; then "${bazel[0]}" shutdown; fi
+      - uses: actions/cache/save@v5
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/notification-bazel-cache
+          key: ${{ env.BAZEL_CACHE_PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}
       - name: Boot an isolated iPhone simulator
         run: |
           command -v axe >/dev/null || brew install cameroncooke/axe/axe
           command -v ffmpeg >/dev/null || brew install ffmpeg
-          runtime="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print(next(r["identifier"] for r in reversed(json.load(sys.stdin)["runtimes"]) if r["isAvailable"] and r["name"].startswith("iOS 27")))')"
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-0
           udid="$(xcrun simctl create "Notification Preview $GITHUB_RUN_ID" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro "$runtime")"
           echo "DEMO_SIMULATOR=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
