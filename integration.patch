@@ -99,7 +99,7 @@
      
      private let viewProcessingQueue = Queue()
 +    let chatGrouping: ChatGroupingStore?
-+    var editChatGrouping: ((ChatGroupingGroup) -> Void)?
++    var editChatGrouping: ((ChatGroupingEntry) -> Void)?
 +
 +    func refreshChatGrouping(createdGroupId: UUID? = nil) {
 +        if let createdGroupId, !UIAccessibility.isReduceMotionEnabled {
@@ -120,31 +120,32 @@
 +                case .Header, .Hole, .SideListAllThreads, .chatGroup:
                      return nil
                  case let .PeerId(value):
-@@ -1594,4 +1616,9 @@ public final class ChatListNode: ListViewImpl {
+@@ -1594,4 +1616,10 @@ public final class ChatListNode: ListViewImpl {
          self.fillPreloadItems = fillPreloadItems
          self.mode = mode
-+        if case .chatList = mode, case .chatList(.root) = location, chatListFilter == nil, !previewing, !isInlineMode, !isSideList {
-+            self.chatGrouping = ChatGroupingStore(accountId: context.account.id.int64)
++        if case .chatList = mode, case let .chatList(groupId) = location, chatListFilter == nil,
++           !previewing, !isSideList, (groupId == .archive || (groupId == .root && !isInlineMode)) {
++            self.chatGrouping = ChatGroupingStore.shared(accountId: context.account.id.int64)
 +        } else {
 +            self.chatGrouping = nil
 +        }
          self.animationCache = animationCache
          self.animationRenderer = animationRenderer
-@@ -2126,4 +2153,5 @@ public final class ChatListNode: ListViewImpl {
+@@ -2126,4 +2154,5 @@ public final class ChatListNode: ListViewImpl {
          
          let viewProcessingQueue = self.viewProcessingQueue
 +        let chatGrouping = self.chatGrouping
          
          let shouldLoadCanMessagePeer: Bool
-@@ -2719,4 +2747,7 @@ public final class ChatListNode: ListViewImpl {
+@@ -2719,4 +2748,7 @@ public final class ChatListNode: ListViewImpl {
              }
              
 +            if filter == nil, let chatGrouping, !isLoading {
-+                entries = chatGrouping.arrange(entries, accountPeerId: accountPeerId)
++                entries = chatGrouping.arrange(entries, accountPeerId: accountPeerId, archived: location == .chatList(groupId: .archive))
 +            }
              let processedView = ChatListNodeView(originalList: update.list, filteredEntries: entries, isLoading: isLoading, filter: filter)
              let previousView = previousView.swap(processedView)
-@@ -2849,4 +2880,7 @@ public final class ChatListNode: ListViewImpl {
+@@ -2849,4 +2881,7 @@ public final class ChatListNode: ListViewImpl {
                      disableAnimations = false
                  }
 +                if previousState.chatGroupingRevision != state.chatGroupingRevision {
@@ -152,7 +153,7 @@
 +                }
                  if previousState.selectedAdditionalCategoryIds != state.selectedAdditionalCategoryIds {
                      disableAnimations = false
-@@ -2983,4 +3017,15 @@ public final class ChatListNode: ListViewImpl {
+@@ -2983,4 +3018,15 @@ public final class ChatListNode: ListViewImpl {
          }
          
 +        nodeInteraction.chatGroupingSelected = { [weak self] entry in
@@ -160,7 +161,7 @@
 +                return
 +            }
 +            if self.currentState.editing {
-+                self.editChatGrouping?(entry.group)
++                self.editChatGrouping?(entry)
 +            } else {
 +                chatGrouping.toggleExpanded(entry.group.id)
 +                self.refreshChatGrouping()
@@ -168,7 +169,7 @@
 +        }
          self.interaction = nodeInteraction
          
-@@ -3619,4 +3664,14 @@ public final class ChatListNode: ListViewImpl {
+@@ -3619,4 +3665,14 @@ public final class ChatListNode: ListViewImpl {
                  if let strongSelf = self {
                      strongSelf.chatListView = transition.chatListView
 +                    if let groupId = strongSelf.interaction?.pendingChatGroupingCreation,
@@ -183,7 +184,7 @@
 +                    }
                      
                      if strongSelf.fillPreloadItems {
-@@ -3765,5 +3820,5 @@ public final class ChatListNode: ListViewImpl {
+@@ -3765,5 +3821,5 @@ public final class ChatListNode: ListViewImpl {
                          loop: for entry in transition.chatListView.filteredEntries {
                              switch entry {
 -                            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
@@ -513,8 +514,8 @@
 @@ -1726,4 +1726,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
          }
          
-+        self.chatListDisplayNode.mainContainerNode.currentItemNode.editChatGrouping = { [weak self] group in
-+            self?.presentChatGroupingActions(group)
++        self.chatListDisplayNode.mainContainerNode.currentItemNode.editChatGrouping = { [weak self] entry in
++            self?.presentChatGroupingActions(entry)
 +        }
          self.chatListDisplayNode.toolbarActionSelected = { [weak self] action in
              self?.toolbarActionSelected(action: action)
@@ -522,14 +523,58 @@
              }
              
 +            if let grouping = item.chatGrouping {
-+                strongSelf.presentChatGroupingMenu(grouping.group, sourceView: node.view, gesture: gesture)
++                strongSelf.presentChatGroupingMenu(grouping, sourceView: node.view, gesture: gesture)
 +                return
 +            }
              var joined = false
              if case let .peer(peerData) = item.content, let message = peerData.messages.first {
-@@ -5013,7 +5020,125 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+@@ -1810,5 +1817,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+                         var dismissPreviewingImpl: ((Bool) -> (() -> Void))?
+                         let source: ContextContentSource
+-                        if case .community = peer.peer {
++                        if strongSelf.chatGroupingUsesAnchoredChatMenu,
++                           strongSelf.chatGroupingAddAction(peerId: peer.peerId) != nil {
++                            source = .reference(HeaderContextReferenceContentSource(controller: strongSelf, sourceView: node.view))
++                        } else if case .community = peer.peer {
+                             let communityController = strongSelf.makeCommunityViewController(communityId: peer.peerId, mode: .preview)
+                             source = .controller(ContextControllerContentSourceImpl(controller: communityController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController))
+@@ -1825,5 +1835,14 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+                         }
+                         
+-                        let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: source, items: chatContextMenuItems(context: strongSelf.context, peerId: peer.peerId, promoInfo: promoInfo, source: .chatList(filter: strongSelf.chatListDisplayNode.mainContainerNode.currentItemNode.chatListFilter), chatListController: strongSelf, joined: joined) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
++                        let menuItems = chatContextMenuItems(context: strongSelf.context, peerId: peer.peerId, promoInfo: promoInfo, source: .chatList(filter: strongSelf.chatListDisplayNode.mainContainerNode.currentItemNode.chatListFilter), chatListController: strongSelf, joined: joined)
++                        |> deliverOnMainQueue
++                        |> map { [weak strongSelf] items in
++                            var items = items
++                            if let add = strongSelf?.chatGroupingAddAction(peerId: peer.peerId) {
++                                items.insert(add, at: 0)
++                            }
++                            return ContextController.Items(content: .list(items))
++                        }
++                        let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: source, items: menuItems, gesture: gesture)
+                         strongSelf.presentInGlobalOverlay(contextController)
+                         
+@@ -5013,7 +5032,219 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
      }
      
++    // The standalone simulator host can anchor a chat menu without building a history preview.
++    public var chatGroupingUsesAnchoredChatMenu = false
++
++    private func presentChatGroupingCreation(peerIds: Set<EnginePeer.Id>, node: ChatListNode, exitEditing: Bool) {
++        guard let store = node.chatGrouping, store.canGroup(peerIds) else {
++            return
++        }
++        self.present(chatGroupingNameAlert(context: self.context, updatedPresentationData: self.updatedPresentationData, currentTitle: nil, apply: { [weak self, weak node] title in
++            guard let groupId = store.add(peerIds, to: nil, title: title) else {
++                return
++            }
++            node?.refreshChatGrouping(createdGroupId: groupId)
++            if exitEditing {
++                self?.donePressed()
++            }
++        }), in: .window(.root))
++    }
++
 +    private func presentChatGroupingPicker(peerIds: Set<EnginePeer.Id>) {
 +        let node = self.chatListDisplayNode.effectiveContainerNode.currentItemNode
 +        guard peerIds.count >= 2, let store = node.chatGrouping, store.canGroup(peerIds) else {
@@ -538,16 +583,10 @@
 +        let strings = self.presentationData.strings
 +        let availableGroups = store.availableGroups()
 +        let createGroup: () -> Void = { [weak self, weak node] in
-+            guard let self else {
++            guard let self, let node else {
 +                return
 +            }
-+            self.present(chatGroupingNameAlert(context: self.context, updatedPresentationData: self.updatedPresentationData, currentTitle: nil, apply: { [weak self, weak node] title in
-+                guard let groupId = store.add(peerIds, to: nil, title: title) else {
-+                    return
-+                }
-+                node?.refreshChatGrouping(createdGroupId: groupId)
-+                self?.donePressed()
-+            }), in: .window(.root))
++            self.presentChatGroupingCreation(peerIds: peerIds, node: node, exitEditing: true)
 +        }
 +        if availableGroups.isEmpty {
 +            createGroup()
@@ -556,7 +595,9 @@
 +        var choices: [(String, ActionSheetButtonColor, () -> Void)] = [(strings.ChatGrouping_NewGroup, .accent, createGroup)]
 +        for group in availableGroups {
 +            choices.append((group.title, .accent, { [weak self, weak node] in
-+                store.add(peerIds, to: group.id)
++                guard store.add(peerIds, to: group.id) != nil else {
++                    return
++                }
 +                node?.refreshChatGrouping()
 +                self?.donePressed()
 +            }))
@@ -564,13 +605,101 @@
 +        self.presentChatGroupingSheet(choices)
 +    }
 +
-+    private func chatGroupingActions(_ group: ChatGroupingGroup) -> [(title: String, icon: String, destructive: Bool, action: () -> Void)] {
++    private func chatGroupingAddAction(peerId: EnginePeer.Id) -> ContextMenuItem? {
++        let container = self.chatListDisplayNode.effectiveContainerNode
++        let node = container.currentItemNode
++        let peerIds: Set<EnginePeer.Id> = [peerId]
++        guard container.location == .chatList(groupId: .root), let store = node.chatGrouping,
++              store.canGroup(peerIds) else {
++            return nil
++        }
++        let strings = self.presentationData.strings
++        return .action(ContextMenuActionItem(
++            text: strings.ChatGrouping_AddToGroup,
++            icon: { theme in
++                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Folder"), color: theme.contextMenu.primaryColor)
++            },
++            action: { [weak self, weak node] controller, _ in
++                guard let self, let node else {
++                    return
++                }
++                var items: [ContextMenuItem] = [.action(ContextMenuActionItem(text: strings.ChatGrouping_CreateNewGroup, icon: { _ in nil }, action: { [weak self, weak node] controller, _ in
++                    controller?.dismiss(completion: { [weak self, weak node] in
++                        guard let self, let node else {
++                            return
++                        }
++                        self.presentChatGroupingCreation(peerIds: peerIds, node: node, exitEditing: false)
++                    })
++                }))]
++                let groups = store.availableGroups(excludingMembershipOf: peerId)
++                if !groups.isEmpty {
++                    items.append(.separator)
++                    items.append(contentsOf: groups.map { group in
++                        return .action(ContextMenuActionItem(text: group.title, icon: { _ in nil }, action: { [weak node] controller, _ in
++                            controller?.dismiss(completion: { [weak node] in
++                                guard store.add(peerIds, to: group.id) != nil else {
++                                    return
++                                }
++                                node?.refreshChatGrouping()
++                            })
++                        }))
++                    })
++                }
++                controller?.pushItems(items: .single(ContextController.Items(content: .list(items))))
++            }
++        ))
++    }
++
++    private func chatGroupingActions(_ entry: ChatGroupingEntry) -> [(title: String, icon: String, destructive: Bool, action: () -> Void)] {
 +        let node = self.chatListDisplayNode.effectiveContainerNode.currentItemNode
 +        guard let store = node.chatGrouping else {
 +            return []
 +        }
++        let group = entry.group
 +        let strings = self.presentationData.strings
-+        return [
++        let engine = self.context.engine
++        var actions: [(title: String, icon: String, destructive: Bool, action: () -> Void)] = []
++        if entry.unreadCount > 0 {
++            actions.append((strings.ChatList_Context_MarkAsRead, "Chat/Context Menu/MarkAsRead", false, {
++                let peerIds = group.members.map { EnginePeer.Id($0) }
++                let _ = engine.messages.togglePeersUnreadMarkInteractively(peerIds: peerIds, setToValue: false).startStandalone()
++            }))
++        }
++        actions.append(contentsOf: [
++            (
++                group.pinned == true ? strings.ChatList_Context_Unpin : strings.ChatList_Context_Pin,
++                group.pinned == true ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin",
++                false,
++                { [weak node] in
++                    store.setPinned(group.id, pinned: group.pinned != true)
++                    node?.refreshChatGrouping()
++                }
++            ),
++            (
++                group.notificationsEnabled ? strings.ChatGrouping_Mute : strings.ChatGrouping_Unmute,
++                group.notificationsEnabled ? "Chat/Context Menu/Muted" : "Chat/Context Menu/Unmute",
++                false,
++                { [weak node] in
++                    store.setNotifications(group.id, enabled: !group.notificationsEnabled)
++                    node?.refreshChatGrouping()
++                }
++            ),
++            (
++                group.archived == true ? strings.ChatList_Context_Unarchive : strings.ChatList_Context_Archive,
++                group.archived == true ? "Chat/Context Menu/Unarchive" : "Chat/Context Menu/Archive",
++                false,
++                { [weak node] in
++                    let archived = group.archived != true
++                    let peerIds = store.move(group.id, archived: archived)
++                    guard !peerIds.isEmpty else {
++                        return
++                    }
++                    let _ = (engine.peers.updatePeersGroupIdInteractively(peerIds: peerIds, groupId: archived ? .archive : .root)
++                    |> deliverOnMainQueue).startStandalone(completed: { [weak node] in
++                        node?.refreshChatGrouping()
++                    })
++                }
++            ),
 +            (strings.ChatGrouping_RenameGroup, "Chat/Context Menu/Edit", false, { [weak self, weak node] in
 +                guard let self else {
 +                    return
@@ -580,32 +709,24 @@
 +                    node?.refreshChatGrouping()
 +                }), in: .window(.root))
 +            }),
-+            (
-+                group.notificationsEnabled ? strings.ChatGrouping_Mute : strings.ChatGrouping_Unmute,
-+                group.notificationsEnabled ? "Chat/Context Menu/Mute" : "Chat/Context Menu/Unmute",
-+                false,
-+                { [weak node] in
-+                    store.setNotifications(group.id, enabled: !group.notificationsEnabled)
-+                    node?.refreshChatGrouping()
-+                }
-+            ),
-+            (strings.ChatGrouping_Ungroup, "Chat/Context Menu/Delete", true, { [weak node] in
++            (strings.ChatGrouping_Ungroup, "Chat/Context Menu/Ungroup", true, { [weak node] in
 +                store.dissolve(group.id)
 +                node?.refreshChatGrouping()
 +            })
-+        ]
++        ])
++        return actions
 +    }
 +
-+    private func presentChatGroupingActions(_ group: ChatGroupingGroup) {
-+        let actions = self.chatGroupingActions(group)
++    private func presentChatGroupingActions(_ entry: ChatGroupingEntry) {
++        let actions = self.chatGroupingActions(entry)
 +        guard !actions.isEmpty else {
 +            return
 +        }
 +        self.presentChatGroupingSheet(actions.map { ($0.title, $0.destructive ? .destructive : .accent, $0.action) })
 +    }
 +
-+    private func presentChatGroupingMenu(_ group: ChatGroupingGroup, sourceView: UIView, gesture: ContextGesture?) {
-+        let actions = self.chatGroupingActions(group)
++    private func presentChatGroupingMenu(_ entry: ChatGroupingEntry, sourceView: UIView, gesture: ContextGesture?) {
++        let actions = self.chatGroupingActions(entry)
 +        guard !actions.isEmpty else {
 +            gesture?.cancel()
 +            return
@@ -653,7 +774,7 @@
 +        }
          if case .left = action {
              let signal: Signal<Never, NoError>
-@@ -7593,5 +7718,11 @@ private final class ChatListLocationContext {
+@@ -7593,5 +7824,11 @@ private final class ChatListLocationContext {
                          }
                      }
 -                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil)
@@ -682,11 +803,13 @@
          "//submodules/TelegramUI/Components/AlertComponent/AlertTransferHeaderComponent",
 --- a/Telegram/Telegram-iOS/en.lproj/Localizable.strings
 +++ b/Telegram/Telegram-iOS/en.lproj/Localizable.strings
-@@ -4491,4 +4491,19 @@ Sorry for the inconvenience.";
+@@ -4491,4 +4491,21 @@ Sorry for the inconvenience.";
  "ChatList.ArchivedChatsTitle" = "Archived Chats";
  
 +"ChatGrouping.Group" = "Group";
 +"ChatGrouping.NewGroup" = "New Group";
++"ChatGrouping.AddToGroup" = "Add to Group";
++"ChatGrouping.CreateNewGroup" = "Create New Group";
 +"ChatGrouping.NameTitle" = "Name your group";
 +"ChatGrouping.Expanded" = "Expanded";
 +"ChatGrouping.Collapsed" = "Collapsed";

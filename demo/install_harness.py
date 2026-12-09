@@ -105,10 +105,26 @@ def install(checkout: Path) -> None:
     original = "public var mainWindow: Window1? {\n        return nil"
     source = replace_required(
         source, original,
-        "public weak var demoWindow: Window1?\n\n    public var mainWindow: Window1? {\n        return self.demoWindow",
+        """public weak var demoWindow: Window1?
+    public var demoMakeChatListController: ((AccountContext, ChatListControllerLocation, Bool, Bool, Bool, Bool, Bool) -> ChatListController)?
+
+    public var mainWindow: Window1? {
+        return self.demoWindow""",
         "the window stub",
     )
     shared.write_text(source, encoding="utf-8")
+    generated_context = context / "HarnessSharedAccountContext+Generated.swift"
+    source = generated_context.read_text(encoding="utf-8")
+    source = replace_required(
+        source,
+        'fatalError("harness: SharedAccountContext.makeChatListController is not provided")',
+        """guard let makeController = self.demoMakeChatListController else {
+            fatalError("harness: SharedAccountContext.makeChatListController is not provided")
+        }
+        return makeController(context, location, controlsHistoryPreload, hideNetworkActivityStatus, previewing, enableDebugActions, isSideList)""",
+        "the Archive screen factory",
+    )
+    generated_context.write_text(source, encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ func chatGroupingListItem(
             message: entry.latestMessage,
             unreadCount: entry.unreadCount,
             hiddenByDefault: false,
-            appearsPinned: false,
+            appearsPinned: entry.group.pinned == true,
             storyState: nil
         )),
         editing: entry.isEditing,

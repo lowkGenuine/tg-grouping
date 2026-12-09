@@ -7,10 +7,36 @@ struct ChatGroupingGroup: Codable, Equatable {
     var members: Set<Int64>
     var notificationsEnabled: Bool
     var position: Int32
+    // Optional so groups saved by earlier versions still decode.
+    var archived: Bool? = nil
+    var pinned: Bool? = nil
 }
 
-// Each root chat-list node owns one store. Rendering and UI actions may arrive on different queues.
+// The main list and Archive share group state. Rendering and actions may arrive on different queues.
 final class ChatGroupingStore {
+    private final class WeakStore {
+        weak var value: ChatGroupingStore?
+
+        init(_ value: ChatGroupingStore) {
+            self.value = value
+        }
+    }
+
+    private static let storesLock = NSLock()
+    private static var stores: [Int64: WeakStore] = [:]
+
+    static func shared(accountId: Int64) -> ChatGroupingStore {
+        self.storesLock.lock()
+        defer { self.storesLock.unlock() }
+        if let store = self.stores[accountId]?.value {
+            return store
+        }
+        let store = ChatGroupingStore(accountId: accountId)
+        self.stores = self.stores.filter { $0.value.value != nil }
+        self.stores[accountId] = WeakStore(store)
+        return store
+    }
+
     private let lock = NSLock()
     private let storageKey: String
     private let defaults: UserDefaults?
@@ -28,29 +54,31 @@ final class ChatGroupingStore {
             .flatMap { try? JSONDecoder().decode([ChatGroupingGroup].self, from: $0) } ?? []
     }
 
-    func availableGroups() -> [ChatGroupingGroup] {
+    func availableGroups(excludingMembershipOf peerId: EnginePeer.Id? = nil) -> [ChatGroupingGroup] {
         self.lock.lock()
         defer { self.lock.unlock() }
-        return self.groups
+        return self.groups.filter { group in
+            group.archived != true && (peerId.map { !group.members.contains($0.toInt64()) } ?? true)
+        }
     }
 
     func canGroup(_ peerIds: Set<EnginePeer.Id>) -> Bool {
         self.lock.lock()
         defer { self.lock.unlock() }
-        return peerIds.count >= 2 && peerIds.allSatisfy { self.visiblePositions[$0.toInt64()] != nil }
+        return !peerIds.isEmpty && peerIds.allSatisfy { self.visiblePositions[$0.toInt64()] != nil }
     }
 
     @discardableResult
     func add(_ peerIds: Set<EnginePeer.Id>, to groupId: UUID?, title: String? = nil) -> UUID? {
         self.lock.lock()
         defer { self.lock.unlock() }
-        let members = Set(peerIds.map { $0.toInt64() }.filter { self.visiblePositions[$0] != nil })
-        guard !members.isEmpty else {
+        let members = Set(peerIds.map { $0.toInt64() })
+        guard !members.isEmpty, members.allSatisfy({ self.visiblePositions[$0] != nil }) else {
             return nil
         }
         let destination: UUID
         if let groupId {
-            guard let index = self.groups.firstIndex(where: { $0.id == groupId }) else {
+            guard let index = self.groups.firstIndex(where: { $0.id == groupId && $0.archived != true }) else {
                 return nil
             }
             destination = groupId
@@ -76,6 +104,23 @@ final class ChatGroupingStore {
 
     func setNotifications(_ id: UUID, enabled: Bool) {
         self.mutate(id) { $0.notificationsEnabled = enabled }
+    }
+
+    func setPinned(_ id: UUID, pinned: Bool) {
+        self.mutate(id) { $0.pinned = pinned }
+    }
+
+    func move(_ id: UUID, archived: Bool) -> [EnginePeer.Id] {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard let index = self.groups.firstIndex(where: { $0.id == id }),
+              (self.groups[index].archived == true) != archived else {
+            return []
+        }
+        self.groups[index].archived = archived
+        self.expanded.remove(id)
+        self.persist()
+        return self.groups[index].members.map { EnginePeer.Id($0) }
     }
 
     func dissolve(_ id: UUID) {
@@ -110,11 +155,11 @@ final class ChatGroupingStore {
         }
     }
 
-    func arrange(_ entries: [ChatListNodeEntry], accountPeerId: EnginePeer.Id) -> [ChatListNodeEntry] {
+    func arrange(_ entries: [ChatListNodeEntry], accountPeerId: EnginePeer.Id, archived: Bool) -> [ChatListNodeEntry] {
         self.lock.lock()
         defer { self.lock.unlock() }
         var membership: [Int64: Int] = [:]
-        for (index, group) in self.groups.enumerated() {
+        for (index, group) in self.groups.enumerated() where (group.archived == true) == archived {
             for id in group.members {
                 membership[id] = index
             }
@@ -122,7 +167,9 @@ final class ChatGroupingStore {
         var children: [Int: [ChatListNodeEntry.PeerEntryData]] = [:]
         var root: [ChatListNodeEntry] = []
         var orderChanged = false
-        self.visiblePositions.removeAll(keepingCapacity: true)
+        if !archived {
+            self.visiblePositions.removeAll(keepingCapacity: true)
+        }
         for entry in entries {
             guard case var .PeerEntry(peer) = entry, case let .chatList(index) = peer.index,
                   index.pinningIndex == nil, peer.promoInfo == nil, peer.peer.peerId != accountPeerId else {
@@ -130,7 +177,9 @@ final class ChatGroupingStore {
                 continue
             }
             let peerId = peer.peer.peerId.toInt64()
-            self.visiblePositions[peerId] = index.messageIndex.timestamp
+            if !archived {
+                self.visiblePositions[peerId] = index.messageIndex.timestamp
+            }
 
             if let message = peer.messages.filter({ $0.id.namespace == Namespaces.Message.Cloud }).max(by: { $0.id.id < $1.id.id }) {
                 let previousId = self.latestCloudMessageIds[peerId]
@@ -163,7 +212,7 @@ final class ChatGroupingStore {
             let anchor = EngineMessage.Index(id: index.messageIndex.id, timestamp: group.position)
             root.append(.ChatGroupEntry(ChatGroupingEntry(
                 group: group,
-                index: .chatList(.init(pinningIndex: nil, messageIndex: anchor)),
+                index: .chatList(.init(pinningIndex: group.pinned == true ? UInt16(Int8.max - 1) : nil, messageIndex: anchor)),
                 presentationData: last.presentationData,
                 isExpanded: self.expanded.contains(group.id),
                 isEditing: last.editing,
@@ -171,7 +220,9 @@ final class ChatGroupingStore {
                     EngineChatList.GroupItem.Item(peer: $0.peer, isUnread: $0.readState?.isUnread ?? false)
                 },
                 latestMessage: last.messages.first,
-                unreadCount: members.reduce(0) { $0 + Int($1.readState?.count ?? 0) }
+                unreadCount: members.reduce(0) {
+                    $0 + Int($1.readState?.isUnread == true ? max(1, $1.readState?.count ?? 0) : 0)
+                }
             )))
         }
         guard !children.isEmpty else {

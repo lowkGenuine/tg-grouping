@@ -1,6 +1,8 @@
 import UIKit
 import AppBundle
 import ChatListUI
+import ContextUI
+import ContextControllerImpl
 import Display
 import HarnessAppContext
 import Postbox
@@ -14,6 +16,51 @@ public final class Application: UIApplication {}
 
 @objc(AppDelegate)
 public final class AppDelegate: NSObject, UIApplicationDelegate {
+    public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        makeContextControllerImpl = { context, presentationData, configuration, recognizer, gesture, workaroundUseLegacyImplementation, disableScreenshots, hideReactionPanelTail in
+            return ContextControllerImpl(
+                context: context,
+                presentationData: presentationData,
+                configuration: configuration,
+                recognizer: recognizer,
+                gesture: gesture,
+                workaroundUseLegacyImplementation: workaroundUseLegacyImplementation,
+                disableScreenshots: disableScreenshots,
+                hideReactionPanelTail: hideReactionPanelTail
+            )
+        }
+        makeContextControllerActionsStackNodeImpl = { context, getController, requestDismiss, requestUpdate in
+            return ContextControllerActionsStackNodeImpl(
+                context: context,
+                getController: getController,
+                requestDismiss: requestDismiss,
+                requestUpdate: requestUpdate
+            )
+        }
+        makeContextControllerActionsListStackItemImpl = { id, items, reactionItems, previewReaction, tip, tipSignal, dismissed in
+            return ContextControllerActionsListStackItem(
+                id: id,
+                items: items,
+                reactionItems: reactionItems,
+                previewReaction: previewReaction,
+                tip: tip,
+                tipSignal: tipSignal,
+                dismissed: dismissed
+            )
+        }
+        makeContextActionNodeImpl = { presentationData, action, getController, actionSelected, requestLayout, requestUpdateAction in
+            return ContextActionNode(
+                presentationData: presentationData,
+                action: action,
+                getController: getController,
+                actionSelected: actionSelected,
+                requestLayout: requestLayout,
+                requestUpdateAction: requestUpdateAction
+            )
+        }
+        return true
+    }
+
     public func application(
         _ application: UIApplication,
         configurationForConnecting session: UISceneSession,
@@ -92,7 +139,23 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
                 return
             }
             let context = HarnessAccountContext(account: harness, settings: HarnessSettings())
-            (context.sharedContext as? HarnessSharedAccountContext)?.demoWindow = displayWindow
+            if let sharedContext = context.sharedContext as? HarnessSharedAccountContext {
+                sharedContext.demoWindow = displayWindow
+                sharedContext.demoMakeChatListController = { context, location, controlsHistoryPreload, hideNetworkActivityStatus, previewing, enableDebugActions, isSideList in
+                    let controller = ChatListControllerImpl(
+                        context: context,
+                        location: location,
+                        controlsHistoryPreload: controlsHistoryPreload,
+                        hideNetworkActivityStatus: hideNetworkActivityStatus,
+                        previewing: previewing,
+                        enableDebugActions: enableDebugActions,
+                        isSideList: isSideList,
+                        isOfflineDemo: true
+                    )
+                    controller.chatGroupingUsesAnchoredChatMenu = true
+                    return controller
+                }
+            }
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             let navigation = NavigationController(mode: .automaticMasterDetail, theme: NavigationControllerTheme(presentationTheme: presentationData.theme))
             let chats = ChatListControllerImpl(
@@ -103,6 +166,7 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
                 enableDebugActions: false,
                 isOfflineDemo: true
             )
+            chats.chatGroupingUsesAnchoredChatMenu = true
             let tabs = TabBarControllerImpl(theme: presentationData.theme, strings: presentationData.strings)
             tabs.navigationPresentation = .master
             let strings = presentationData.strings
@@ -157,26 +221,24 @@ private enum DemoChats {
                 transaction.replaceChatListHole(groupId: group, index: hole.index, hole: nil)
             }
         }
-        let chats: [(Int64, String, String, String)] = [
-            (100, "Amelia", "Stone", "See you at 10"),
-            (101, "Maya", "Chen", "I uploaded the cover options"),
-            (102, "Leo", "Martin", "The first draft is ready"),
-            (103, "Nina", "Park", "I will send the references"),
-            (104, "Max", "Diaz", "That timing works for me"),
-            (105, "Iris", "Shaw", "Thanks for the update. I’ll share it before the end of the day."),
-            (106, "Evan", "Reed", "The files are ready whenever you have time to take a look."),
-            (107, "Sofia", "Bell", "I moved tomorrow’s meeting to the afternoon."),
-            (108, "Noah", "Kim", "I added the address and the details to the invite.")
+        let chats: [(id: Int64, first: String, last: String?, message: String, unread: Bool)] = [
+            (100, "EGOR", nil, "Coffee at 10?", false),
+            (101, "Nikita", "old friend", "Do you still have the final_final deck?", true),
+            (102, "Anna", "old friend", "I think it’s called final_FINAL_v3.", false),
+            (103, "Vlad", nil, "Found it. It’s the one called new.", false),
+            (104, "spam(Lera)", nil, "Sending you one more link", false),
+            (105, "Reus", nil, "See you on Saturday", false),
+            (106, "Mom", nil, "Let me know when you get home", false)
         ]
         let now = Int32(Date().timeIntervalSince1970)
         for (index, chat) in chats.enumerated() {
-            let id = self.peerId(chat.0)
-            let user = TelegramUser(id: id, accessHash: nil, firstName: chat.1, lastName: chat.2, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+            let id = self.peerId(chat.id)
+            let user = TelegramUser(id: id, accessHash: nil, firstName: chat.first, lastName: chat.last, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
             transaction.updatePeersInternal([user], update: { _, updated in updated })
             transaction.updatePeerChatListInclusion(id, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
-            self.insert(transaction, id: 1, peerId: id, timestamp: now - 60 * Int32(index + 1), text: chat.3)
+            self.insert(transaction, id: 1, peerId: id, timestamp: now - 60 * Int32(index + 1), text: chat.message)
             transaction.resetIncomingReadStates([id: [
-                Namespaces.Message.Cloud: .idBased(maxIncomingReadId: 1, maxOutgoingReadId: 1, maxKnownId: 1, count: 0, markedUnread: false)
+                Namespaces.Message.Cloud: .idBased(maxIncomingReadId: chat.unread ? 0 : 1, maxOutgoingReadId: 1, maxKnownId: 1, count: chat.unread ? 1 : 0, markedUnread: false)
             ]])
         }
         let own = TelegramUser(id: ownPeerId, accessHash: nil, firstName: "Alex", lastName: nil, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)

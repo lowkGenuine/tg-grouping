@@ -111,15 +111,17 @@ class Demo:
         self.checkpoints.append({"name": name, "time": time.monotonic() - self.start})
 
     def scene(self):
-        members = ("Maya Chen", "Leo Martin")
+        group_name = "Old Job"
+        members = ("Nikita old friend", "Anna old friend")
+        added_chat = "Vlad"
         self.tap("Edit", id="create.edit", region="top")
         for index, name in enumerate(members, start=1):
             self.tap(name, id=f"create.select_{index}", starts=True)
         self.tap("Group", id="create.group", region="bottom")
         time.sleep(0.5)
-        self.type_name("Studio", "Studio")
+        self.type_name(group_name, group_name)
         self.tap("Done", id="create.save", region="dialog")
-        self.wait("Studio", starts=True)
+        self.wait(group_name, starts=True)
         if self.find("Done", region="top") is not None:
             self.tap("Done", id="create.exit_edit", region="top")
         self.wait("Edit", region="top")
@@ -130,22 +132,34 @@ class Demo:
         self.checkpoint("01-collapsed")
         time.sleep(0.65)
 
-        self.tap("Studio", id="menu.open", starts=True, hold=0.7)
-        self.wait("Rename Group")
+        self.tap(group_name, id="menu.open", starts=True, hold=0.7)
+        for action in ("Mark as Read", "Pin", "Mute Notifications", "Archive", "Rename Group", "Ungroup Chats"):
+            self.wait(action)
         self.checkpoint("02-group-menu")
         time.sleep(0.8)
         self.tap_at(self.bounds[0] / 2, 80, id="menu.dismiss")
         wait_for(
-            lambda: self.find("Rename Group") is None and self.find("Studio", starts=True),
+            lambda: self.find("Rename Group") is None and self.find(group_name, starts=True),
             "the chat list after dismissing the group menu",
         )
 
-        self.tap("Studio", id="expand", starts=True)
-        group_y = self.wait("Studio", starts=True)[1]
-        for name in members:
+        self.tap(added_chat, id="add.open", starts=True, hold=0.7)
+        self.tap("Add to Group", id="add.choose_group")
+        self.wait("Create New Group")
+        self.checkpoint("03-add-submenu")
+        self.tap(group_name, id="add.existing_group")
+        wait_for(
+            lambda: self.find("Create New Group") is None and self.find(added_chat, starts=True) is None,
+            "Vlad hidden inside the collapsed group",
+        )
+        self.checkpoint("04-collapsed-with-three")
+
+        self.tap(group_name, id="expand", starts=True)
+        group_y = self.wait(group_name, starts=True)[1]
+        for name in (*members, added_chat):
             if self.wait(name, starts=True)[1] <= group_y:
                 raise RuntimeError(f"{name} is not below the expanded group")
-        self.checkpoint("03-expanded")
+        self.checkpoint("05-expanded")
         time.sleep(1.35)
 
     def record(self):
@@ -170,7 +184,7 @@ class Demo:
                 for line in stderr.read_text(encoding="utf-8", errors="replace").splitlines():
                     if "Fatal error:" in line:
                         raise RuntimeError(line)
-            return self.find("Amelia Stone", starts=True)
+            return self.find("EGOR", starts=True)
 
         wait_for(chats_are_ready, "the native Chats screen", timeout=120)
         raw = self.run / "native-capture.mp4"

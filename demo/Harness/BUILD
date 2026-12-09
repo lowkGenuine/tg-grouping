@@ -7,12 +7,14 @@ swift_library(
         "//submodules/AccountContext",
         "//submodules/AppBundle",
         "//submodules/ChatListUI",
+        "//submodules/ContextUI",
         "//submodules/Display",
         "//submodules/Postbox",
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/TabBarUI",
         "//submodules/TelegramCore",
         "//submodules/TelegramPresentationData",
+        "//submodules/TelegramUI/Components/ContextControllerImpl",
     ],
 )
 
