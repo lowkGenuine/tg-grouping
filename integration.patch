@@ -665,7 +665,7 @@
 +                let _ = engine.messages.togglePeersUnreadMarkInteractively(peerIds: peerIds, setToValue: false).startStandalone()
 +            }))
 +        }
-+        actions.append(contentsOf: [
++        let remainingActions: [(title: String, icon: String, destructive: Bool, action: () -> Void)] = [
 +            (
 +                group.pinned == true ? strings.ChatList_Context_Unpin : strings.ChatList_Context_Pin,
 +                group.pinned == true ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin",
@@ -713,8 +713,8 @@
 +                store.dissolve(group.id)
 +                node?.refreshChatGrouping()
 +            })
-+        ])
-+        return actions
++        ]
++        return actions + remainingActions
 +    }
 +
 +    private func presentChatGroupingActions(_ entry: ChatGroupingEntry) {
