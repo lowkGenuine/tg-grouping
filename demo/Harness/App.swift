@@ -82,14 +82,9 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
         TempBox.initializeShared(basePath: NSTemporaryDirectory(), processType: "chat-grouping", launchSpecificId: Int64.random(in: 1 ... Int64.max))
         let load = HarnessAccount.make()
         |> mapToSignal { harness in
-            return harness.account.postbox.transaction { transaction in
+            return harness.account.postbox.transaction { transaction -> HarnessAccount in
                 DemoChats.seed(transaction, ownPeerId: harness.account.peerId)
-            }
-            |> mapToSignal { _ in
-                return TelegramEngine(account: harness.account).peers.updateChatListFiltersInteractively { _ in
-                    return [.allChats, DemoChats.workFolder]
-                }
-                |> map { _ in harness }
+                return harness
             }
         }
         self.accountLoad = (load |> deliverOnMainQueue).start(next: { [weak self, weak displayWindow] harness in
@@ -144,30 +139,6 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 private enum DemoChats {
     static func peerId(_ id: Int64) -> PeerId {
         return PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(id))
-    }
-
-    static var workFolder: ChatListFilter {
-        var includePeers = ChatListFilterIncludePeers()
-        let workChatIds: [Int64] = [101, 102, 103]
-        for id in workChatIds {
-            _ = includePeers.addPeer(self.peerId(id))
-        }
-        return .filter(
-            id: 2,
-            title: ChatFolderTitle(text: "Work", entities: [], enableAnimations: true),
-            emoticon: nil,
-            data: ChatListFilterData(
-                isShared: false,
-                hasSharedLinks: false,
-                categories: [],
-                excludeMuted: false,
-                excludeRead: false,
-                excludeArchived: true,
-                includePeers: includePeers,
-                excludePeers: [],
-                color: nil
-            )
-        )
     }
 
     static func seed(_ transaction: Transaction, ownPeerId: PeerId) {
