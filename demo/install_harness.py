@@ -27,8 +27,34 @@ def configure_offline_chat_list(checkout: Path) -> None:
     source = replace_required(
         source,
         "enableDebugActions: Bool, isSideList: Bool = false) {",
-        "enableDebugActions: Bool, isSideList: Bool = false, enableGlobalControlPanels: Bool = true) {",
+        "enableDebugActions: Bool, isSideList: Bool = false, isOfflineDemo: Bool = false) {",
         "the chat-list initializer",
+    )
+    source = replace_required(
+        source,
+        "    private let hideNetworkActivityStatus: Bool\n",
+        "    private let hideNetworkActivityStatus: Bool\n    fileprivate let isOfflineDemo: Bool\n",
+        "the offline chat-list setting",
+    )
+    source = replace_required(
+        source,
+        "        self.hideNetworkActivityStatus = hideNetworkActivityStatus\n",
+        "        self.hideNetworkActivityStatus = hideNetworkActivityStatus\n        self.isOfflineDemo = isOfflineDemo\n",
+        "the offline chat-list setting assignment",
+    )
+    # Keep header controls in sync with edit mode while leaving network activity hidden.
+    source = replace_required(
+        source,
+        """            if !hideNetworkActivityStatus {
+                self.titleDisposable = combineLatest(queue: .mainQueue(),
+                    networkState,""",
+        """            if !hideNetworkActivityStatus || parentController.isOfflineDemo {
+                let headerNetworkState: Signal<AccountNetworkState, NoError> = hideNetworkActivityStatus
+                    ? .single(.online(proxy: nil))
+                    : networkState
+                self.titleDisposable = combineLatest(queue: .mainQueue(),
+                    headerNetworkState,""",
+        "the chat-list header subscription",
     )
     # The offline account has no player, live locations or server notices.
     # The capture app opts out of these panels while using the native chat list.
@@ -38,10 +64,10 @@ def configure_offline_chat_list(checkout: Path) -> None:
             liveLocationMode: .all,
             groupCalls: groupCallPanelSource,
             chatListNotices: chatListNotices""",
-        """            mediaPlayback: enableGlobalControlPanels,
-            liveLocationMode: enableGlobalControlPanels ? .all : nil,
-            groupCalls: enableGlobalControlPanels ? groupCallPanelSource : nil,
-            chatListNotices: enableGlobalControlPanels && chatListNotices""",
+        """            mediaPlayback: !isOfflineDemo,
+            liveLocationMode: isOfflineDemo ? nil : .all,
+            groupCalls: isOfflineDemo ? nil : groupCallPanelSource,
+            chatListNotices: !isOfflineDemo && chatListNotices""",
         "the chat-list control-panel setup",
     )
     controller.write_text(source, encoding="utf-8")

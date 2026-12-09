@@ -208,7 +208,7 @@
 @@ -1552,4 +1562,5 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
      
      public let avatarContainerNode: ASDisplayNode
-+    private var groupingAvatars: (node: AnimatedAvatarSetNode, diameter: CGFloat)?
++    private var groupingAvatars: (rows: [AnimatedAvatarSetNode], diameter: CGFloat)?
      private let communityAvatarShadowNode: ASImageNode
      private var communityAvatarBadgeBackgroundView: GlassBackgroundView?
 @@ -1695,8 +1706,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
@@ -269,48 +269,29 @@
 +                    peerRevealOptions = item.chatGrouping == nil ? groupReferenceRevealOptions(strings: item.presentationData.strings, theme: item.presentationData.theme, isEditing: item.editing, hiddenByDefault: groupHiddenByDefault) : []
                      peerLeftRevealOptions = []
              }
-@@ -5574,5 +5592,39 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+@@ -4457,6 +4475,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+                     }
+                                        
+-                    if case .groupReference = item.content {
++                    if item.chatGrouping == nil, case .groupReference = item.content {
+                         strongSelf.layer.sublayerTransform = CATransform3DMakeTranslation(0.0, layout.contentSize.height - itemHeight, 0.0)
++                    } else {
++                        strongSelf.layer.sublayerTransform = CATransform3DIdentity
+                     }
+                     
+@@ -5574,5 +5594,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                      strongSelf.currentMediaPreviewSpecs = contentImageSpecs
                      strongSelf.currentTextLeftCutout = textLeftCutout
 -                    
 +
-+                    if let grouping = item.chatGrouping {
-+                        let peers = grouping.previewPeers.compactMap { $0.peer.chatOrMonoforumMainPeer }
-+                        let count = CGFloat(max(1, peers.count))
-+                        let overlap: CGFloat = count > 1 ? 12.0 : 0.0
-+                        let diameter = floor((avatarFrame.width + overlap * (count - 1.0)) / count)
-+                        let avatarSet: AnimatedAvatarSetNode
-+                        if let current = strongSelf.groupingAvatars, current.diameter == diameter {
-+                            avatarSet = current.node
-+                        } else {
-+                            strongSelf.groupingAvatars?.node.removeFromSupernode()
-+                            avatarSet = AnimatedAvatarSetNode()
-+                            avatarSet.isUserInteractionEnabled = false
-+                            strongSelf.avatarContainerNode.addSubnode(avatarSet)
-+                            strongSelf.groupingAvatars = (avatarSet, diameter)
-+                        }
-+                        let content = AnimatedAvatarSetContext().update(peers: peers, animated: false)
-+                        let size = avatarSet.update(
-+                            context: item.context,
-+                            content: content,
-+                            itemSize: CGSize(width: diameter, height: diameter),
-+                            customSpacing: overlap,
-+                            font: Font.semibold(floor(diameter * 0.33)),
-+                            animated: animated,
-+                            synchronousLoad: synchronousLoads
-+                        )
-+                        transition.updateFrame(node: avatarSet, frame: CGRect(
-+                            origin: CGPoint(x: floor((avatarFrame.width - size.width) / 2.0), y: floor((avatarFrame.height - size.height) / 2.0)),
-+                            size: size
-+                        ))
-+                    } else if let groupingAvatars = strongSelf.groupingAvatars {
-+                        groupingAvatars.node.removeFromSupernode()
-+                        strongSelf.groupingAvatars = nil
-+                    }
++                    strongSelf.updateGroupingAvatars(
++                        item: item, frame: avatarFrame, transition: transition,
++                        animated: animated, synchronousLoads: synchronousLoads
++                    )
 +
                      if let avatarContentImageSpec {
                          strongSelf.avatarNode.isHidden = true
-@@ -5597,6 +5649,6 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+@@ -5597,6 +5622,6 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                          avatarMediaNode.updateLayout(size: avatarFrame.size, synchronousLoads: synchronousLoads)
                      } else {
 -                        strongSelf.avatarNode.isHidden = false
@@ -319,20 +300,84 @@
 +
                          if let avatarMediaNode = strongSelf.avatarMediaNode {
                              strongSelf.avatarMediaNode = nil
-@@ -5859,5 +5911,5 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+@@ -5859,5 +5884,5 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                      
                      transition.updateFrame(node: strongSelf.separatorNode, frame: CGRect(origin: CGPoint(x: leftSeparatorInset, y: layoutOffset + itemHeight - separatorHeight), size: CGSize(width: params.width - leftSeparatorInset - rightSeparatorInset, height: separatorHeight)))
 -                    strongSelf.separatorNode.isHidden = hideCommunitySeparator
 +                    strongSelf.separatorNode.isHidden = hideCommunitySeparator || item.isChatGroupMember || item.chatGrouping?.isExpanded == true
                      if let inlineNavigationLocation = item.interaction.inlineNavigationLocation {
                          strongSelf.updateSeparatorAlpha(transition: transition, inlineNavigationProgress: inlineNavigationLocation.progress)
-@@ -6349,5 +6401,5 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+@@ -5871,6 +5896,5 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+                         }
+                     }
+-                    if last && item.interaction.isSideListMode {
+-                        // The side list ends without a closing separator.
++                    if last && (item.interaction.isSideListMode || item.chatListLocation == .chatList(groupId: .root)) {
+                         strongSelf.separatorNode.isHidden = true
+                     }
+@@ -6348,6 +6372,54 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+     }
      
++    private func updateGroupingAvatars(item: ChatListItem, frame: CGRect, transition: ContainedViewLayoutTransition, animated: Bool, synchronousLoads: Bool) {
++        let peers = item.chatGrouping?.previewPeers.compactMap { $0.peer.chatOrMonoforumMainPeer } ?? []
++        guard !peers.isEmpty else {
++            self.groupingAvatars?.rows.forEach { $0.removeFromSupernode() }
++            self.groupingAvatars = nil
++            return
++        }
++
++        let slotSize = min(frame.width, frame.height)
++        let firstRowCount = peers.count <= 2 ? 1 : 2
++        let rows = peers.count == 1 ? [peers] : [Array(peers.prefix(firstRowCount)), Array(peers.dropFirst(firstRowCount))]
++        // A two-avatar stack is diagonal. Larger groups use a grid in the same avatar slot.
++        let diameter = floor(slotSize * (peers.count == 1 ? 1.0 : peers.count == 2 ? 0.6 : 0.52))
++        let overlap = max(0.0, diameter * 2.0 - slotSize)
++        let nodes: [AnimatedAvatarSetNode]
++        if let current = self.groupingAvatars, current.diameter == diameter, current.rows.count == rows.count {
++            nodes = current.rows
++        } else {
++            self.groupingAvatars?.rows.forEach { $0.removeFromSupernode() }
++            nodes = rows.map { _ in
++                let node = AnimatedAvatarSetNode()
++                node.isUserInteractionEnabled = false
++                self.avatarContainerNode.addSubnode(node)
++                return node
++            }
++            self.groupingAvatars = (nodes, diameter)
++        }
++
++        for (index, row) in rows.enumerated() {
++            let node = nodes[index]
++            let content = AnimatedAvatarSetContext().update(peers: row, animated: false)
++            let size = node.update(
++                context: item.context,
++                content: content,
++                itemSize: CGSize(width: diameter, height: diameter),
++                customSpacing: overlap,
++                font: Font.semibold(floor(diameter * 0.33)),
++                animated: animated,
++                synchronousLoad: synchronousLoads
++            )
++            let x = peers.count == 2
++                ? (index == 0 ? 0.0 : frame.width - size.width)
++                : floor((frame.width - size.width) / 2.0)
++            let y = index == 0 ? 0.0 : frame.height - size.height
++            transition.updateFrame(node: node, frame: CGRect(origin: CGPoint(x: x, y: y), size: size))
++        }
++    }
++
      public func playArchiveAnimation() {
 -        guard let item = self.item, case .groupReference = item.content else {
 +        guard let item = self.item, item.chatGrouping == nil, case .groupReference = item.content else {
              return
          }
+@@ -6359,5 +6431,5 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+         
+         if let item = self.item {
+-            if case .groupReference = item.content {
++            if item.chatGrouping == nil, case .groupReference = item.content {
+                 self.layer.sublayerTransform = CATransform3DMakeTranslation(0.0, currentValue - (self.currentItemHeight ?? 0.0), 0.0)
+             } else {
 --- a/submodules/ChatListUI/Sources/Node/ChatListViewTransition.swift
 +++ b/submodules/ChatListUI/Sources/Node/ChatListViewTransition.swift
 @@ -54,3 +54,41 @@

@@ -101,7 +101,7 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
                 controlsHistoryPreload: false,
                 hideNetworkActivityStatus: true,
                 enableDebugActions: false,
-                enableGlobalControlPanels: false
+                isOfflineDemo: true
             )
             let tabs = TabBarControllerImpl(theme: presentationData.theme, strings: presentationData.strings)
             tabs.navigationPresentation = .master
