@@ -124,12 +124,45 @@ jobs:
           command -v ffmpeg >/dev/null || brew install ffmpeg
           python3 -m pip install -r showtime/requirements.txt
           python3 showtime/scripts/showtime_doctor.py --record --axe "$(command -v axe)"
-          simulator="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(device["udid"] for _,devices in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) for device in devices if device["name"] == "iPhone 18 Pro"))')"
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-0
+          simulator="$(xcrun simctl create "Old Job $GITHUB_RUN_ID" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro "$runtime")"
           echo "DEMO_SIMULATOR=$simulator" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
-          xcrun simctl boot "$simulator"
-          xcrun simctl bootstatus "$simulator" -b
-          baguette heal --udid "$simulator"
+          for boot_attempt in 1 2; do
+            xcrun simctl boot "$simulator"
+            xcrun simctl bootstatus "$simulator" -b
+            baguette heal --udid "$simulator"
+            if python3 - "$simulator" <<'PY'
+          import subprocess
+          import sys
+          import time
+
+          simulator = sys.argv[1]
+          for attempt in range(8):
+              try:
+                  result = subprocess.run(
+                      ["axe", "displays", "--udid", simulator], timeout=12,
+                      capture_output=True, text=True,
+                  )
+              except subprocess.TimeoutExpired:
+                  print("Waiting for AXe to read the display", flush=True)
+              else:
+                  if result.returncode == 0:
+                      print(result.stdout.strip())
+                      sys.exit(0)
+                  print(result.stderr.strip(), flush=True)
+              time.sleep(3)
+          sys.exit(1)
+          PY
+            then
+              break
+            fi
+            if [[ "$boot_attempt" == 2 ]]; then
+              echo "::error::AXe could not read the iPhone 18 Pro display after reboot"
+              exit 1
+            fi
+            xcrun simctl shutdown "$simulator"
+          done
       - name: Record and render with Showtime
         env:
           PREVIOUS_BUILD_RUN_ID: ${{ inputs.build_run_id }}
