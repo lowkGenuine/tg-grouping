@@ -9,4 +9,4 @@ Read `AGENTS.md` and `CLAUDE.md` in the upstream Telegram checkout before editin
 ## Communication and completion
 
 - Give the reader full credit for their intelligence. Speak plainly and include the context they need to understand or use the result.
-- Deliver the work once the checks needed to confirm it are complete. Repeat a check only when a change or new evidence makes it relevant.
+- Perform the necessary checks as part of the work. Once the result is ready, deliver it immediately.
