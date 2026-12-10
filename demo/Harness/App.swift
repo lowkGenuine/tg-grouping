@@ -211,6 +211,9 @@ private enum DemoChats {
 
     static func seedFolder(_ account: Account) -> Signal<[ChatListFilter], NoError> {
         return TelegramEngine(account: account).peers.updateChatListFiltersInteractively { filters in
+            var filters = filters.filter { $0 != .allChats }
+            filters.insert(.allChats, at: 0)
+
             let folderId: Int32 = 2
             guard !filters.contains(where: { $0.id == folderId }) else {
                 return filters
