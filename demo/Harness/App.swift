@@ -134,6 +134,10 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
                 return harness
             }
         }
+        |> mapToSignal { harness in
+            return DemoChats.seedFolder(harness.account)
+            |> map { _ in harness }
+        }
         self.accountLoad = (load |> deliverOnMainQueue).start(next: { [weak self, weak displayWindow] harness in
             guard let self, let displayWindow else {
                 return
@@ -203,6 +207,33 @@ public final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 private enum DemoChats {
     static func peerId(_ id: Int64) -> PeerId {
         return PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(id))
+    }
+
+    static func seedFolder(_ account: Account) -> Signal<[ChatListFilter], NoError> {
+        return TelegramEngine(account: account).peers.updateChatListFiltersInteractively { filters in
+            let folderId: Int32 = 2
+            guard !filters.contains(where: { $0.id == folderId }) else {
+                return filters
+            }
+            var data = ChatListFilterData(
+                isShared: false,
+                hasSharedLinks: false,
+                categories: [],
+                excludeMuted: false,
+                excludeRead: false,
+                excludeArchived: true,
+                includePeers: ChatListFilterIncludePeers(),
+                excludePeers: [],
+                color: nil
+            )
+            let _ = data.addIncludePeer(peerId: self.peerId(106))
+            return filters + [.filter(
+                id: folderId,
+                title: ChatFolderTitle(text: "Personal", entities: [], enableAnimations: false),
+                emoticon: nil,
+                data: data
+            )]
+        }
     }
 
     static func seed(_ transaction: Transaction, ownPeerId: PeerId) {

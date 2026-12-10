@@ -144,6 +144,7 @@ class Demo:
         )
 
         self.tap(added_chat, id="add.open", starts=True, hold=0.7)
+        self.wait("Add to Folder")
         self.tap("Add to Group", id="add.choose_group")
         self.wait("Create New Group")
         self.checkpoint("03-add-submenu")
@@ -248,8 +249,10 @@ if __name__ == "__main__":
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--showtime", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--capture-only", action="store_true", help="Save the simulator capture and tap journal without rendering")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     demo = Demo(args.simulator, args.app.resolve(), args.output.resolve(), args.showtime.resolve())
     demo.record()
-    demo.render()
+    if not args.capture_only:
+        demo.render()

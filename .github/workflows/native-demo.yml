@@ -163,7 +163,7 @@ jobs:
             fi
             xcrun simctl shutdown "$simulator"
           done
-      - name: Record and render with Showtime
+      - name: Record the native chat list
         env:
           PREVIOUS_BUILD_RUN_ID: ${{ inputs.build_run_id }}
         run: |
@@ -176,7 +176,7 @@ jobs:
           unzip -q "$package" -d "$stage"
           python3 demo/record.py --simulator "$DEMO_SIMULATOR" \
             --app "$stage/Payload/ChatGroupingHarness.app" \
-            --showtime showtime --output "$RUNNER_TEMP/chat-grouping"
+            --showtime showtime --output "$RUNNER_TEMP/chat-grouping" --capture-only
       - name: Collect simulator diagnostics
         if: failure() && env.DEMO_SIMULATOR != ''
         run: |
