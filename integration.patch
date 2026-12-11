@@ -38,27 +38,34 @@
              case let .GroupReferenceEntry(groupReferenceEntry):
 --- a/submodules/ChatListUI/Sources/Node/ChatListNode.swift
 +++ b/submodules/ChatListUI/Sources/Node/ChatListNode.swift
-@@ -109,4 +109,6 @@ public final class ChatListNodeInteraction {
+@@ -108,6 +108,8 @@
+     let additionalCategorySelected: (Int) -> Void
      let messageSelected: (EnginePeer, Int64?, EngineMessage, ChatListNodeEntryPromoInfo?) -> Void
      let groupSelected: (EngineChatList.Group) -> Void
 +    var chatGroupingSelected: ((ChatGroupingEntry) -> Void)?
 +    var pendingChatGroupingCreation: UUID?
      let addContact: (String) -> Void
      let setPeerIdWithRevealedOptions: (EnginePeer.Id?, EnginePeer.Id?) -> Void
-@@ -332,4 +334,5 @@ public struct ChatListNodeState: Equatable {
+     let setItemPinned: (EngineChatList.PinnedItem.Id, Bool) -> Void
+@@ -331,6 +333,7 @@
+     public var selectedPeerMap: [EnginePeer.Id: EnginePeer]
      public var selectedThreadIds: Set<Int64>
      public var archiveStoryState: StoryState?
 +    var chatGroupingRevision = 0
      
      public init(
-@@ -369,5 +372,5 @@ public struct ChatListNodeState: Equatable {
+         presentationData: ChatListPresentationData,
+@@ -368,7 +371,7 @@
+         if lhs.presentationData !== rhs.presentationData {
              return false
          }
 -        if lhs.editing != rhs.editing {
 +        if lhs.editing != rhs.editing || lhs.chatGroupingRevision != rhs.chatGroupingRevision {
              return false
          }
-@@ -562,5 +565,6 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
+         if lhs.peerIdWithRevealedOptions != rhs.peerIdWithRevealedOptions {
+@@ -561,7 +564,8 @@
+                         header: nil,
                          enabledContextActions: .auto,
                          hiddenOffset: threadInfo?.isHidden == true && !revealed,
 -                        interaction: nodeInteraction
@@ -66,14 +73,18 @@
 +                        isChatGroupMember: peerEntry.isChatGroupMember
                      ), directionHint: entry.directionHint)
                  case let .peers(filter, isSelecting, _, _, filters, displayAutoremoveTimeout, displayPresence):
-@@ -794,4 +798,6 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
+                     let itemPeer = peer.chatOrMonoforumMainPeer
+@@ -793,6 +797,8 @@
+             }
          case let .HoleEntry(_, theme):
              return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListHoleItem(theme: theme), directionHint: entry.directionHint)
 +        case let .ChatGroupEntry(group):
 +            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: chatGroupingListItem(group, context: context, location: location, interaction: nodeInteraction), directionHint: entry.directionHint)
          case let .GroupReferenceEntry(groupReferenceEntry):
              return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListItem(
-@@ -937,5 +943,6 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
+                 presentationData: groupReferenceEntry.presentationData,
+@@ -936,7 +942,8 @@
+                             header: nil,
                              enabledContextActions: .auto,
                              hiddenOffset: threadInfo?.isHidden == true && !revealed,
 -                            interaction: nodeInteraction
@@ -81,21 +92,27 @@
 +                            isChatGroupMember: peerEntry.isChatGroupMember
                      ), directionHint: entry.directionHint)
                      case let .peers(filter, isSelecting, _, _, filters, displayAutoremoveTimeout, displayPresence):
-@@ -1119,4 +1126,6 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
+                         let itemPeer = peer.chatOrMonoforumMainPeer
+@@ -1118,6 +1125,8 @@
+                 }
              case let .HoleEntry(_, theme):
                  return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListHoleItem(theme: theme), directionHint: entry.directionHint)
 +            case let .ChatGroupEntry(group):
 +                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: chatGroupingListItem(group, context: context, location: location, interaction: nodeInteraction), directionHint: entry.directionHint)
              case let .GroupReferenceEntry(groupReferenceEntry):
                  return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListItem(
-@@ -1319,5 +1328,5 @@ public func chatListNodeEmptyState(entries: [ChatListNodeEntry], isLoading viewI
+                         presentationData: groupReferenceEntry.presentationData,
+@@ -1318,7 +1327,7 @@
+         var hasArchive = false
          loop: for entry in entries {
              switch entry {
 -            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
 +            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry, .ChatGroupEntry:
                  if case .GroupReferenceEntry = entry {
                      hasArchive = true
-@@ -1406,4 +1415,17 @@ public final class ChatListNode: ListViewImpl {
+                 } else {
+@@ -1405,6 +1414,19 @@
+     private var theme: PresentationTheme
      
      private let viewProcessingQueue = Queue()
 +    let chatGrouping: ChatGroupingStore?
@@ -113,17 +130,21 @@
 +    }
      private var chatListView: ChatListNodeView?
      public var entriesCount: Int {
-@@ -1418,5 +1440,5 @@ public final class ChatListNode: ListViewImpl {
+         if let chatListView = self.chatListView {
+@@ -1417,7 +1439,7 @@
+         if let chatListView = self.chatListView {
              return chatListView.filteredEntries.compactMap { item -> EnginePeer.Id? in
                  switch item.stableId {
 -                case .Header, .Hole, .SideListAllThreads:
 +                case .Header, .Hole, .SideListAllThreads, .chatGroup:
                      return nil
                  case let .PeerId(value):
-@@ -1594,4 +1616,10 @@ public final class ChatListNode: ListViewImpl {
+                     return EnginePeer.Id(value)
+@@ -1593,6 +1615,12 @@
+         self.chatListFilterValue.set(.single(chatListFilter))
          self.fillPreloadItems = fillPreloadItems
          self.mode = mode
-+        if case .chatList = mode, case let .chatList(groupId) = location, chatListFilter == nil,
++        if case .chatList = mode, case let .chatList(groupId) = location,
 +           !previewing, !isSideList, (groupId == .archive || (groupId == .root && !isInlineMode)) {
 +            self.chatGrouping = ChatGroupingStore.shared(accountId: context.account.id.int64)
 +        } else {
@@ -131,21 +152,50 @@
 +        }
          self.animationCache = animationCache
          self.animationRenderer = animationRenderer
-@@ -2126,4 +2154,5 @@ public final class ChatListNode: ListViewImpl {
+         self.autoSetReady = autoSetReady
+@@ -2125,6 +2153,7 @@
+         }
          
          let viewProcessingQueue = self.viewProcessingQueue
 +        let chatGrouping = self.chatGrouping
          
          let shouldLoadCanMessagePeer: Bool
-@@ -2719,4 +2748,7 @@ public final class ChatListNode: ListViewImpl {
+         if case .peers = mode {
+@@ -2137,9 +2166,19 @@
+         |> distinctUntilChanged
+         |> mapToSignal { request -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
+             let listLocation = request.location
+-            return chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: request.unreadOnly)
+-            |> map { update in
+-                return (update, listLocation.filter)
++            let folderPeerIds: Signal<Set<EnginePeer.Id>, NoError>
++            if let filter = listLocation.filter, let chatGrouping {
++                folderPeerIds = chatGrouping.folderPeerIds(filter.id)
++                |> deliverOn(viewProcessingQueue)
++            } else {
++                folderPeerIds = .single([])
++            }
++            return folderPeerIds
++            |> mapToSignal { peerIds -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
++                return chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: request.unreadOnly, additionalIncludedPeerIds: peerIds)
++                |> map { update in
++                    return (update, listLocation.filter)
++                }
+             }
+         }
+         
+@@ -2718,6 +2757,9 @@
+                 entries = [.HeaderEntry]
              }
              
-+            if filter == nil, let chatGrouping, !isLoading {
-+                entries = chatGrouping.arrange(entries, accountPeerId: accountPeerId, archived: location == .chatList(groupId: .archive))
++            if let chatGrouping, !isLoading {
++                entries = chatGrouping.arrange(entries, accountPeerId: accountPeerId, archived: location == .chatList(groupId: .archive), folderId: filter?.id)
 +            }
              let processedView = ChatListNodeView(originalList: update.list, filteredEntries: entries, isLoading: isLoading, filter: filter)
              let previousView = previousView.swap(processedView)
-@@ -2849,4 +2881,7 @@ public final class ChatListNode: ListViewImpl {
+             let previousState = previousState.swap(state)
+@@ -2848,6 +2890,9 @@
+                 if previousState.selectedPeerIds != state.selectedPeerIds {
                      disableAnimations = false
                  }
 +                if previousState.chatGroupingRevision != state.chatGroupingRevision {
@@ -153,7 +203,9 @@
 +                }
                  if previousState.selectedAdditionalCategoryIds != state.selectedAdditionalCategoryIds {
                      disableAnimations = false
-@@ -2983,4 +3018,15 @@ public final class ChatListNode: ListViewImpl {
+                 }
+@@ -2982,6 +3027,17 @@
+             }
          }
          
 +        nodeInteraction.chatGroupingSelected = { [weak self] entry in
@@ -169,7 +221,9 @@
 +        }
          self.interaction = nodeInteraction
          
-@@ -3619,4 +3665,14 @@ public final class ChatListNode: ListViewImpl {
+         self.chatListDisposable.set(appliedTransition.startStrict())
+@@ -3618,6 +3674,16 @@
+             let completion: (ListViewDisplayedItemRange) -> Void = { [weak self] visibleRange in
                  if let strongSelf = self {
                      strongSelf.chatListView = transition.chatListView
 +                    if let groupId = strongSelf.interaction?.pendingChatGroupingCreation,
@@ -184,13 +238,16 @@
 +                    }
                      
                      if strongSelf.fillPreloadItems {
-@@ -3765,5 +3821,5 @@ public final class ChatListNode: ListViewImpl {
+                         let filteredEntries = transition.chatListView.filteredEntries
+@@ -3764,7 +3830,7 @@
+                         var hasArchive = false
                          loop: for entry in transition.chatListView.filteredEntries {
                              switch entry {
 -                            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
 +                            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry, .ChatGroupEntry:
                                  if case .GroupReferenceEntry = entry {
                                      hasArchive = true
+                                 } else {
 --- a/submodules/ChatListUI/Sources/Node/ChatListItem.swift
 +++ b/submodules/ChatListUI/Sources/Node/ChatListItem.swift
 @@ -9,4 +9,5 @@ import ItemListUI
@@ -511,15 +568,8 @@
                      rightItem: toolbarData.rightAction.flatMap { value in
 --- a/submodules/ChatListUI/Sources/ChatListController.swift
 +++ b/submodules/ChatListUI/Sources/ChatListController.swift
-@@ -1726,4 +1726,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
-         }
-         
-+        self.chatListDisplayNode.mainContainerNode.currentItemNode.editChatGrouping = { [weak self] entry in
-+            self?.presentChatGroupingActions(entry)
-+        }
-         self.chatListDisplayNode.toolbarActionSelected = { [weak self] action in
-             self?.toolbarActionSelected(action: action)
-@@ -1736,4 +1739,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+@@ -1735,6 +1735,10 @@
+                 return
              }
              
 +            if let grouping = item.chatGrouping {
@@ -528,7 +578,9 @@
 +            }
              var joined = false
              if case let .peer(peerData) = item.content, let message = peerData.messages.first {
-@@ -1810,5 +1817,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+                 for media in message.media {
+@@ -1809,7 +1813,10 @@
+                     } else {
                          var dismissPreviewingImpl: ((Bool) -> (() -> Void))?
                          let source: ContextContentSource
 -                        if case .community = peer.peer {
@@ -538,7 +590,9 @@
 +                        } else if case .community = peer.peer {
                              let communityController = strongSelf.makeCommunityViewController(communityId: peer.peerId, mode: .preview)
                              source = .controller(ContextControllerContentSourceImpl(controller: communityController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController))
-@@ -1825,5 +1835,14 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+                         } else if let location = location {
+@@ -1824,7 +1831,16 @@
+                             source = .controller(ContextControllerContentSourceImpl(controller: chatController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController))
                          }
                          
 -                        let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: source, items: chatContextMenuItems(context: strongSelf.context, peerId: peer.peerId, promoInfo: promoInfo, source: .chatList(filter: strongSelf.chatListDisplayNode.mainContainerNode.currentItemNode.chatListFilter), chatListController: strongSelf, joined: joined) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
@@ -554,7 +608,9 @@
 +                        let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: source, items: menuItems, gesture: gesture)
                          strongSelf.presentInGlobalOverlay(contextController)
                          
-@@ -5013,7 +5032,219 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+                         dismissPreviewingImpl = { [weak self, weak contextController] animateIn in
+@@ -5012,9 +5028,284 @@
+         }
      }
      
 +    // The standalone simulator host can anchor a chat menu without building a history preview.
@@ -577,7 +633,7 @@
 +
 +    private func presentChatGroupingPicker(peerIds: Set<EnginePeer.Id>) {
 +        let node = self.chatListDisplayNode.effectiveContainerNode.currentItemNode
-+        guard peerIds.count >= 2, let store = node.chatGrouping, store.canGroup(peerIds) else {
++        guard peerIds.count >= 2, node.chatListFilter == nil, let store = node.chatGrouping, store.canGroup(peerIds) else {
 +            return
 +        }
 +        let strings = self.presentationData.strings
@@ -609,8 +665,8 @@
 +        let container = self.chatListDisplayNode.effectiveContainerNode
 +        let node = container.currentItemNode
 +        let peerIds: Set<EnginePeer.Id> = [peerId]
-+        guard container.location == .chatList(groupId: .root), let store = node.chatGrouping,
-+              store.canGroup(peerIds) else {
++        guard container.location == .chatList(groupId: .root), node.chatListFilter == nil,
++              let store = node.chatGrouping, store.canGroup(peerIds) else {
 +            return nil
 +        }
 +        let strings = self.presentationData.strings
@@ -717,7 +773,7 @@
 +        return actions + remainingActions
 +    }
 +
-+    private func presentChatGroupingActions(_ entry: ChatGroupingEntry) {
++    func presentChatGroupingActions(_ entry: ChatGroupingEntry) {
 +        let actions = self.chatGroupingActions(entry)
 +        guard !actions.isEmpty else {
 +            return
@@ -731,7 +787,7 @@
 +            gesture?.cancel()
 +            return
 +        }
-+        let items: [ContextMenuItem] = actions.map { item in
++        var items: [ContextMenuItem] = actions.map { item in
 +            return .action(ContextMenuActionItem(
 +                text: item.title,
 +                textColor: item.destructive ? .destructive : .primary,
@@ -743,9 +799,72 @@
 +                }
 +            ))
 +        }
++        items.insert(contentsOf: self.chatGroupingFolderActions(entry.group), at: items.count - 1)
 +        let contentSource = HeaderContextReferenceContentSource(controller: self, sourceView: sourceView)
 +        let menu = makeContextController(presentationData: self.presentationData, source: .reference(contentSource), items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
 +        self.presentInGlobalOverlay(menu)
++    }
++
++    private func chatGroupingFolderActions(_ group: ChatGroupingGroup) -> [ContextMenuItem] {
++        let container = self.chatListDisplayNode.effectiveContainerNode
++        let node = container.currentItemNode
++        guard group.archived != true, let store = node.chatGrouping else {
++            return []
++        }
++        let strings = self.presentationData.strings
++        let assignedFolders = group.folderIds ?? []
++        var actions: [ContextMenuItem] = []
++        if let folderId = node.chatListFilter?.id, assignedFolders.contains(folderId) {
++            actions.append(.action(ContextMenuActionItem(
++                text: strings.ChatList_Context_RemoveFromFolder,
++                icon: { theme in
++                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/RemoveFromFolder"), color: theme.contextMenu.primaryColor)
++                },
++                action: { [weak node] controller, _ in
++                    controller?.dismiss(completion: {
++                        store.setFolder(folderId, included: false, for: group.id)
++                        node?.refreshChatGrouping()
++                    })
++                }
++            )))
++        }
++        let destinations = container.availableFilters.compactMap { item -> (Int32, ChatFolderTitle)? in
++            guard let filter = item.filter, case let .filter(id, title, _, data) = filter,
++                  !data.isShared, !assignedFolders.contains(id) else {
++                return nil
++            }
++            return (id, title)
++        }
++        if !destinations.isEmpty {
++            actions.append(.action(ContextMenuActionItem(
++                text: strings.ChatList_Context_AddToFolder,
++                icon: { theme in
++                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Folder"), color: theme.contextMenu.primaryColor)
++                },
++                action: { [weak node] controller, _ in
++                    var items: [ContextMenuItem] = [
++                        .action(ContextMenuActionItem(text: strings.ChatList_Context_Back, icon: { theme in
++                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Back"), color: theme.contextMenu.primaryColor)
++                        }, iconPosition: .left, action: { controller, _ in
++                            controller?.popItems()
++                        })),
++                        .separator
++                    ]
++                    items.append(contentsOf: destinations.map { folderId, title in
++                        return .action(ContextMenuActionItem(text: title.text, entities: title.entities, enableEntityAnimations: title.enableAnimations, icon: { theme in
++                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/List"), color: theme.contextMenu.primaryColor)
++                        }, action: { controller, _ in
++                            controller?.dismiss(completion: {
++                                store.setFolder(folderId, included: true, for: group.id)
++                                node?.refreshChatGrouping()
++                            })
++                        }))
++                    })
++                    controller?.pushItems(items: .single(ContextController.Items(content: .list(items))))
++                }
++            )))
++        }
++        return actions
 +    }
 +
 +    private func presentChatGroupingSheet(_ choices: [(String, ActionSheetButtonColor, () -> Void)]) {
@@ -774,12 +893,15 @@
 +        }
          if case .left = action {
              let signal: Signal<Never, NoError>
-@@ -7593,5 +7824,11 @@ private final class ChatListLocationContext {
+             var completion: (() -> Void)?
+@@ -7592,7 +7883,14 @@
+                             }
                          }
                      }
 -                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil)
 +                    let groupChatsAction: ToolbarAction?
-+                    if peerIds.count >= 2, containerNode.currentItemNode.chatGrouping?.canGroup(peerIds) == true {
++                    if peerIds.count >= 2, containerNode.currentItemNode.chatListFilter == nil,
++                       containerNode.currentItemNode.chatGrouping?.canGroup(peerIds) == true {
 +                        groupChatsAction = ToolbarAction(title: presentationData.strings.ChatGrouping_Group, isEnabled: true)
 +                    } else {
 +                        groupChatsAction = nil
@@ -787,6 +909,7 @@
 +                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil, groupChatsAction: groupChatsAction)
                  } else if case .forum = strongSelf.location {
                      let leftAction: ToolbarAction
+                     switch options.read {
 --- a/submodules/ChatListUI/BUILD
 +++ b/submodules/ChatListUI/BUILD
 @@ -51,4 +51,5 @@ swift_library(
@@ -846,3 +969,49 @@
 +                    itemNode.layer.animateSpring(from: 0.1 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.5, delay: delay)
                  }
              }
+--- a/submodules/ChatListUI/Sources/Node/ChatListNodeLocation.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListNodeLocation.swift
+@@ -222,14 +222,18 @@
+     })
+ }
+ 
+-public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool, unreadOnly: Bool = false, navigationCount: Int = 80) -> Signal<ChatListNodeViewUpdate, NoError> {
++public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool, unreadOnly: Bool = false, navigationCount: Int = 80, additionalIncludedPeerIds: Set<EnginePeer.Id> = []) -> Signal<ChatListNodeViewUpdate, NoError> {
+     let accountPeerId = account.peerId
+ 
+     switch chatListLocation {
+     case let .chatList(groupId):
+         var filterPredicate: ChatListFilterPredicate?
+         if let filter = location.filter, case let .filter(_, _, _, data) = filter {
+-            filterPredicate = chatListFilterPredicate(filter: data, accountPeerId: account.peerId)
++            var predicate = chatListFilterPredicate(filter: data, accountPeerId: account.peerId)
++            // A group contributes its current members to the local view of the folder.
++            predicate.includePeerIds.formUnion(additionalIncludedPeerIds.subtracting(predicate.pinnedPeerIds))
++            predicate.excludePeerIds.subtract(additionalIncludedPeerIds)
++            filterPredicate = predicate
+         } else {
+             filterPredicate = nil
+         }
+--- a/submodules/ChatListUI/Sources/ChatListControllerNode.swift
++++ b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
+@@ -179,6 +179,7 @@
+             previousItemNode.listNode.endedInteractiveDragging = { _ in }
+             previousItemNode.listNode.shouldStopScrolling = nil
+             previousItemNode.listNode.activateChatPreview = nil
++            previousItemNode.listNode.editChatGrouping = nil
+             previousItemNode.listNode.openStories = nil
+             previousItemNode.listNode.openCommunity = nil
+             previousItemNode.listNode.ungroupCommunity = nil
+@@ -190,6 +191,12 @@
+         }
+         self.currentItemNodeValue = itemNode
+         itemNode.accessibilityElementsHidden = false
++        if itemNode.listNode.chatGrouping != nil {
++            itemNode.listNode.editChatGrouping = { [weak self] entry in
++                self?.controller?.presentChatGroupingActions(entry)
++            }
++            itemNode.listNode.refreshChatGrouping()
++        }
+         self.applyUnreadOnly(itemNode: itemNode)
+         
+         itemNode.listNode.activateSearch = { [weak self] in

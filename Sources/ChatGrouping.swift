@@ -1,4 +1,5 @@
 import Foundation
+import SwiftSignalKit
 import TelegramCore
 
 struct ChatGroupingGroup: Codable, Equatable {
@@ -10,6 +11,7 @@ struct ChatGroupingGroup: Codable, Equatable {
     // Optional so groups saved by earlier versions still decode.
     var archived: Bool? = nil
     var pinned: Bool? = nil
+    var folderIds: Set<Int32>? = nil
 }
 
 // The main list and Archive share group state. Rendering and actions may arrive on different queues.
@@ -41,6 +43,7 @@ final class ChatGroupingStore {
     private let storageKey: String
     private let defaults: UserDefaults?
     private var groups: [ChatGroupingGroup]
+    private let folderMembers: ValuePromise<[Int32: Set<EnginePeer.Id>]>
     private var expanded = Set<UUID>()
     private var visiblePositions: [Int64: Int32] = [:]
     private var latestCloudMessageIds: [Int64: Int32] = [:]
@@ -50,8 +53,39 @@ final class ChatGroupingStore {
         let defaults = persist ? UserDefaults.standard : nil
         self.storageKey = storageKey
         self.defaults = defaults
-        self.groups = defaults?.data(forKey: storageKey)
+        let groups = defaults?.data(forKey: storageKey)
             .flatMap { try? JSONDecoder().decode([ChatGroupingGroup].self, from: $0) } ?? []
+        self.groups = groups
+        self.folderMembers = ValuePromise(Self.folderMembers(in: groups), ignoreRepeated: true)
+    }
+
+    func folderPeerIds(_ folderId: Int32) -> Signal<Set<EnginePeer.Id>, NoError> {
+        return self.folderMembers.get()
+        |> map { $0[folderId] ?? [] }
+        |> distinctUntilChanged
+    }
+
+    private static func folderMembers(in groups: [ChatGroupingGroup]) -> [Int32: Set<EnginePeer.Id>] {
+        var result: [Int32: Set<EnginePeer.Id>] = [:]
+        for group in groups where group.archived != true {
+            let members = group.members.map { EnginePeer.Id($0) }
+            for folderId in group.folderIds ?? [] {
+                result[folderId, default: []].formUnion(members)
+            }
+        }
+        return result
+    }
+
+    func setFolder(_ folderId: Int32, included: Bool, for groupId: UUID) {
+        self.mutate(groupId) { group in
+            var folderIds = group.folderIds ?? []
+            if included {
+                folderIds.insert(folderId)
+            } else {
+                folderIds.remove(folderId)
+            }
+            group.folderIds = folderIds
+        }
     }
 
     func availableGroups(excludingMembershipOf peerId: EnginePeer.Id? = nil) -> [ChatGroupingGroup] {
@@ -150,16 +184,20 @@ final class ChatGroupingStore {
     }
 
     private func persist() {
+        self.folderMembers.set(Self.folderMembers(in: self.groups))
         if let defaults = self.defaults, let data = try? JSONEncoder().encode(self.groups) {
             defaults.set(data, forKey: self.storageKey)
         }
     }
 
-    func arrange(_ entries: [ChatListNodeEntry], accountPeerId: EnginePeer.Id, archived: Bool) -> [ChatListNodeEntry] {
+    func arrange(_ entries: [ChatListNodeEntry], accountPeerId: EnginePeer.Id, archived: Bool, folderId: Int32?) -> [ChatListNodeEntry] {
         self.lock.lock()
         defer { self.lock.unlock() }
         var membership: [Int64: Int] = [:]
         for (index, group) in self.groups.enumerated() where (group.archived == true) == archived {
+            if let folderId, group.folderIds?.contains(folderId) != true {
+                continue
+            }
             for id in group.members {
                 membership[id] = index
             }
@@ -167,25 +205,31 @@ final class ChatGroupingStore {
         var children: [Int: [ChatListNodeEntry.PeerEntryData]] = [:]
         var root: [ChatListNodeEntry] = []
         var orderChanged = false
-        if !archived {
+        let isMainList = !archived && folderId == nil
+        if isMainList {
             self.visiblePositions.removeAll(keepingCapacity: true)
         }
         for entry in entries {
             guard case var .PeerEntry(peer) = entry, case let .chatList(index) = peer.index,
-                  index.pinningIndex == nil, peer.promoInfo == nil, peer.peer.peerId != accountPeerId else {
+                  peer.promoInfo == nil, peer.peer.peerId != accountPeerId else {
                 root.append(entry)
                 continue
             }
             let peerId = peer.peer.peerId.toInt64()
-            if !archived {
+            let groupIndex = membership[peerId]
+            guard index.pinningIndex == nil || (folderId != nil && groupIndex != nil) else {
+                root.append(entry)
+                continue
+            }
+            if isMainList {
                 self.visiblePositions[peerId] = index.messageIndex.timestamp
             }
 
-            if let message = peer.messages.filter({ $0.id.namespace == Namespaces.Message.Cloud }).max(by: { $0.id.id < $1.id.id }) {
+            if folderId == nil, let message = peer.messages.filter({ $0.id.namespace == Namespaces.Message.Cloud }).max(by: { $0.id.id < $1.id.id }) {
                 let previousId = self.latestCloudMessageIds[peerId]
                 if message.id.id > (previousId ?? 0) {
                     self.latestCloudMessageIds[peerId] = message.id.id
-                    if previousId != nil, message.flags.contains(.Incoming), let groupIndex = membership[peerId],
+                    if previousId != nil, message.flags.contains(.Incoming), let groupIndex,
                        self.groups[groupIndex].notificationsEnabled, peer.readState?.isMuted == false,
                        peer.readState?.isUnread == true, message.timestamp > self.groups[groupIndex].position {
                         self.groups[groupIndex].position = message.timestamp
@@ -193,7 +237,7 @@ final class ChatGroupingStore {
                     }
                 }
             }
-            if let groupIndex = membership[peerId] {
+            if let groupIndex {
                 peer.isChatGroupMember = true
                 children[groupIndex, default: []].append(peer)
             } else {

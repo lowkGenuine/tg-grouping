@@ -58,7 +58,7 @@ class Demo:
         except (json.JSONDecodeError, subprocess.CalledProcessError):
             return []
 
-    def find(self, label, *, starts=False, region=None):
+    def find(self, label, *, starts=False, region=None, min_y=0):
         for node in self.tree():
             text = node.get("AXLabel") or ""
             if not isinstance(text, str) or not (text.startswith(label) if starts else text == label):
@@ -67,6 +67,8 @@ class Demo:
             x = frame["x"] + frame["width"] / 2
             y = frame["y"] + frame["height"] / 2
             if frame["width"] <= 0 or frame["height"] <= 0 or not (0 < x < self.bounds[0] and 0 < y < self.bounds[1]):
+                continue
+            if y <= min_y:
                 continue
             if region == "top" and y > 150:
                 continue
@@ -132,15 +134,20 @@ class Demo:
         self.checkpoint("01-collapsed")
         time.sleep(0.65)
 
+        folder = "Personal"
+        folder_tab_y = self.wait(folder)[1]
         self.tap(group_name, id="menu.open", starts=True, hold=0.7)
-        for action in ("Mark as Read", "Pin", "Mute Notifications", "Archive", "Rename Group", "Ungroup Chats"):
+        for action in ("Mark as Read", "Pin", "Mute Notifications", "Archive", "Rename Group", "Add to Folder", "Ungroup Chats"):
             self.wait(action)
         self.checkpoint("02-group-menu")
         time.sleep(0.8)
-        self.tap_at(self.bounds[0] / 2, 80, id="menu.dismiss")
+        self.tap("Add to Folder", id="folder.open")
+        self.wait("Back")
+        self.checkpoint("02-folder-picker")
+        self.tap(folder, id="folder.choose", min_y=folder_tab_y + 12)
         wait_for(
-            lambda: self.find("Rename Group") is None and self.find(group_name, starts=True),
-            "the chat list after dismissing the group menu",
+            lambda: self.find("Back") is None and self.find(group_name, starts=True),
+            "the chat list after adding the group to Personal",
         )
 
         self.tap(added_chat, id="add.open", starts=True, hold=0.7)
@@ -155,6 +162,13 @@ class Demo:
         )
         self.checkpoint("04-collapsed-with-three")
 
+        self.tap(folder, id="folder.view")
+        wait_for(
+            lambda: self.find(group_name, starts=True) and self.find("Mom", starts=True)
+            and self.find("EGOR", starts=True) is None,
+            "Old Job and Mom together in Personal",
+        )
+        self.checkpoint("04-personal")
         self.tap(group_name, id="expand", starts=True)
         group_y = self.wait(group_name, starts=True)[1]
         for name in (*members, added_chat):
